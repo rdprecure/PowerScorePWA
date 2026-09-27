@@ -86,6 +86,51 @@ function makeLifter(
 }
 
 describe('competition missing-result review', () => {
+  test.each(['bombed', 'scratched', 'disqualified'] as const)(
+    '%s suspends all result flags until the lifter is active again', status => {
+      for (const review of [false, true]) {
+        for (const weight of [null, 0, 302.5]) {
+          const lifter = makeLifter({
+            status,
+            bestLiftResults: { squat: weight, bench: 225, deadlift: 400 },
+          })
+          lifter.allAttemptResults!.squat.attempt1 = { weight, status: 'unspecified' }
+          lifter.allAttemptResults!.squat.attempt2 = { weight: 305, status: 'good' }
+          expect(isBestLiftResultMissing(lifter, 'squat', review)).toBe(false)
+          expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', review)).toBe(false)
+          lifter.status = 'active'
+          expect(isBestLiftResultMissing(lifter, 'squat', review)).toBe(true)
+          expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', review)).toBe(true)
+        }
+      }
+    },
+  )
+
+  test.each([101, 102.5, 224, 301])('normal monitoring and review flag a best lift of %s', weight => {
+    const lifter = makeLifter({ bestLiftResults: { squat: weight, bench: 225, deadlift: 400 } })
+    expect(isBestLiftResultMissing(lifter, 'squat', true)).toBe(true)
+    expect(isBestLiftResultMissing(lifter, 'squat', false)).toBe(true)
+    lifter.bestLiftResults!.squat = 305
+    expect(isBestLiftResultMissing(lifter, 'squat', true)).toBe(false)
+  })
+
+  test.each(['good', 'bad', 'unspecified'] as const)('normal monitoring and review flag a non-multiple of 5 on a %s attempt', status => {
+    const lifter = makeLifter()
+    lifter.allAttemptResults!.squat.attempt1 = { weight: 302.5, status }
+    expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', true)).toBe(true)
+    expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', false)).toBe(true)
+    lifter.allAttemptResults!.squat.attempt1.weight = 305
+    expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', true)).toBe(status === 'unspecified')
+    expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', false)).toBe(false)
+  })
+
+  test('review retains the inactive-lifter exclusion for non-multiples of 5', () => {
+    const lifter = makeLifter({ status: 'scratched', bestLiftResults: { squat: 302, bench: null, deadlift: null } })
+    lifter.allAttemptResults!.squat.attempt1 = { weight: 302, status: 'good' }
+    expect(isBestLiftResultMissing(lifter, 'squat', true)).toBe(false)
+    expect(isAttemptResultMissing(lifter, 'squat', 'attempt1', true)).toBe(false)
+  })
+
   test('normal best-lift entry does not flag untouched future lifts', () => {
     const lifter =
       makeLifter()

@@ -1,5 +1,12 @@
 # PowerScorePWA
 
+On Competition, use **Send <division> to LiveMeets** to publish a snapshot of
+that division's teams and current results to THSPA or THSWPA. Each upload
+replaces only that division on the server. NMAA divisions do not offer LiveMeets.
+The app reports success only when the service confirms it; if confirmation
+fails, check the website before trying again. Scoring data stays local and
+unchanged. SOAP uploads require the website's browser CORS support.
+
 PowerScorePWA is the modern web/PWA replacement for the long-running PowerScore Windows application used to score high-school powerlifting meets.
 
 The original PowerScore dates to 1996 and was written for Windows/VB6. The current project is a TypeScript/Vite Progressive Web App intended to preserve the familiar meet-director workflow while removing the dependency on a Windows-only desktop install.

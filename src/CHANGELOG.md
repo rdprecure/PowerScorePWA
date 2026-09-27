@@ -8,6 +8,7 @@ This is a curated product/development changelog, not a replacement for Git histo
 
 ### Added
 
+- Competition displays one working Send to LiveMeets button per THSPA/THSWPA division to the right of the weight-class tabs; NMAA buttons are hidden. Each upload sends only that division's current lifters and teams, including legacy scoring statistics, to its association website. Uploads require an explicit server success response and never retry automatically.
 - Add Lifter now works with All Teams selected. New lifter rows include a team-name autocomplete selector limited to teams in the current division, with distinct B Team labels.
 - Association-specific team-name autocomplete in Registration and Meet Wizard. Team lists refresh once per app load and persist locally for offline reuse.
 - Double-click a Registration sidebar splitter to expand the panel above it to fit its rows, while preserving minimum space for the other panels.
@@ -18,6 +19,51 @@ This is a curated product/development changelog, not a replacement for Git histo
 - New-record visibility behavior so newly-added Meet, Division, Team, and Lifter rows are brought into view.
 
 ### Changed
+
+- Unified screen button sizes, section and dialog headers, table header colors, tab states, and focus indicators. MeetID uses the shared dialog and button styling; printed report styles remain independent.
+- Restored the active Missing Results review button styling in its weight-class toolbar position.
+
+- Meet add/edit rows now include an optional MeetID field. Saving normalizes letters to uppercase and checks the four-letter/four-digit format and duplicate IDs; blank leaves the ID unset.
+
+- Platform MeetID is visible directly in its edit dialog; removed the separate View button.
+
+- Moved Platform MeetID management from the Lifters header to a key icon before Edit on each meet row. Its dialog supports setting, generating, viewing, and copying the row's ID.
+
+- Removed the three-digit body-weight shortcut and its Shortcut Help entry. Registration readiness badges now explain missing or invalid registration details on hover.
+
+- Division-tab upload buttons now read Send To LiveMeets. Competition progress and missing-results controls sit at the right of the weight-class tabs.
+- Registration edit fields still select text on focus, but subsequent clicks place the caret normally for detailed editing.
+
+- Trial Competition layout places Live Meets upload controls inside wider division tabs. Set `LIVE_MEETS_IN_DIVISION_TABS` to false in main.ts to restore the previous placement.
+
+- Registration division and team names now use bold styling to match meet and lifter names.
+
+- Single-lifter and bulk-edit lifter numbers use typed numeric text fields without spinner controls; existing number validation remains in place.
+
+- Registration row edits save automatically on Enter or leaving the row. Escape discards edits without prompting. Help and Registration Shortcut Help describe the behavior; Bulk Edit keeps its existing controls.
+
+- Lifter editing now allows team reassignment using the division's teams, including when viewing a single team. Team-only changes are included in save/discard detection.
+
+- Registration header counts now include meet, division, and team labels with singular/plural wording.
+
+- Collapsed Meets/Divisions headings hide Add Meet, Meet Wizard, and Add Division until expanded.
+
+- Registration's lifter Team Status column displays `BTeam` instead of `B` for extra lifters.
+
+- Lifters header now shows division before team and centers the selection text across the full header width.
+
+- New meet, division, team, and lifter entry rows scroll their list to the bottom when the row is outside the visible area, then focus the entry field.
+
+- Escape cancels an untouched newly added meet, removes its placeholder record, and restores the previous selection. Verified that untouched division, team, and lifter entry rows also cancel on Escape.
+
+- Replaced the setup text button with a chevron between Meets and Divisions. Collapsing hides only their data rows, retains both headings, and changes the chevron to expand. The splitter keeps its normal grip and auto-fit behavior.
+
+- Restored the Registration splitter grip and double-click auto-fit. A separate Hide setup / Show setup control in the Teams header collapses and restores Meets and Divisions.
+
+- Meet properties now share a single row in display and edit mode. Region uses a 1–6 dropdown with an unset option. Double-click the Registration divider (or press Enter/Space while focused) to collapse or restore Meets and Divisions.
+
+- Registration now places Meets and Divisions above Teams and Lifters, with a shared resizable divider and a stacked layout on narrow screens. Meet rows use multiple lines and labeled edit fields; existing buttons are unchanged.
+- Added optional host meet region to Registration, Meet Wizard, and Copy Meet. It is retained in saved/exported meets and sent to LiveMeets; older meets without a region continue to load.
 
 - Removed spinner controls from body-weight entry fields in Registration, Bulk Edit, and Platform Issues.
 - Team directories now load from `PowerScore.asmx/GetTeams` on all three association websites.

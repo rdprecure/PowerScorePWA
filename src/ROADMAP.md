@@ -139,12 +139,12 @@ This feature should preserve the existing operational workflow rather than intro
 
 ## 10. Live Meets
 
-- ⬜ implement/finish PowerScorePWA Live Meets update workflow
-- ⬜ define the exact payload from current PowerScore data
-- ⬜ determine update timing/frequency
-- ⬜ handle network failures without interrupting scoring
-- ⬜ queue/retry or clearly signal failed updates
-- ⬜ ensure remote updates cannot corrupt authoritative local meet data
+- ✅ implement manual per-division THSPA/THSWPA Live Meets uploads (deployment verification pending)
+- ✅ define the legacy payload from current PowerScore data and supplied VB6 calculations
+- ✅ update only when the operator clicks the division's upload button
+- ✅ handle failed uploads without changing local scoring data
+- ✅ clearly signal unconfirmed updates; do not retry automatically
+- ✅ build upload snapshots without mutating authoritative local meet data
 - ⬜ test intermittent Internet connectivity
 
 The local PowerScore meet remains authoritative for scoring. Live Meets is a publishing/output concern.

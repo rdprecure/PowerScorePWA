@@ -1,4 +1,10 @@
 import './style.css'
+import { getLiveMeetDestination, uploadLiveMeet } from './integration/liveMeets'
+import { buildLiveMeetFile } from './integration/liveMeetFile'
+
+// Set false to restore LiveMeets buttons beside the weight-class tabs.
+const LIVE_MEETS_IN_DIVISION_TABS = true
+const liveMeetUploads = new Set<string>()
 
 import {
   TeamDirectory,
@@ -68,8 +74,6 @@ import type {
 
 
 import {
-  hasLaterAttemptResultInSequence,
-  hasLaterBestLiftResultInSequence,
   hasPeerAttemptResult,
   hasPeerBestLiftResult,
   isAttemptResultComplete,
@@ -188,6 +192,7 @@ interface MeetWizardDraft {
   name: string
   date: string
   location: string
+  region?: number | null
   resultEntryMode: ResultEntryMode
   usePlatformManager: boolean
   divisions: MeetWizardDivisionDraft[]
@@ -201,6 +206,7 @@ interface MeetCopyDraft {
   name: string
   date: string
   location: string
+  region?: number | null
   resultEntryMode: ResultEntryMode
   usePlatformManager: boolean
 }
@@ -1033,7 +1039,7 @@ const localMeets: LocalMeet[] = [
         id:
           TRAINING_BEST_LIFT_MEET_ID,
         name:
-          'PowerScore Training - Best Lift',
+          'PowerScore Training - Best Lifts',
         date:
           '2026-10-10',
         location:
@@ -1788,7 +1794,7 @@ function createTrainingMeetDefinition(
           meetId,
         name:
           isBestLift
-            ? 'PowerScore Training - Best Lift'
+            ? 'PowerScore Training - Best Lifts'
             : 'PowerScore Training - All Attempts',
         date:
           isBestLift
@@ -4058,7 +4064,7 @@ function ensurePreloadedTestMeets():
   createPreloadedTestMeet(
     TRAINING_BEST_LIFT_MEET_ID,
     TEST_BEST_LIFT_MEET_ID,
-    'PowerScore Test - Best Lift',
+    'PowerScore Test - Best Lifts',
     TRAINING_BEST_LIFT_PLATFORM_MEET_ID,
     10000
   )
@@ -4569,26 +4575,8 @@ let selectedLifterId:
     null
 
 
-const REGISTRATION_MEET_PANEL_INITIAL_HEIGHT =
-  232
-
-const REGISTRATION_DIVISION_PANEL_INITIAL_HEIGHT =
-  111
-
-const REGISTRATION_MEET_PANEL_MIN_HEIGHT =
-  106
-
-const REGISTRATION_DIVISION_PANEL_MIN_HEIGHT =
-  79
-
-const REGISTRATION_TEAM_PANEL_MIN_HEIGHT =
-  132
-
-let registrationMeetPanelHeight =
-  REGISTRATION_MEET_PANEL_INITIAL_HEIGHT
-
-let registrationDivisionPanelHeight =
-  REGISTRATION_DIVISION_PANEL_INITIAL_HEIGHT
+let registrationMeetPanelHeight = 240
+let registrationSetupCollapsed = false
 
 
 let selectedCompetitionWeightClass:
@@ -4814,21 +4802,7 @@ const REGISTRATION_SHORTCUT_MS =
   650
 
 
-const LIFTER_WEIGHT_DIGIT_MS =
-  1200
 
-
-let focusedLifterWeightDigits =
-  ''
-
-
-let focusedLifterWeightLifterId:
-  number | null =
-    null
-
-
-let focusedLifterWeightLastAt =
-  0
 
 
 let bulkMissingBodyweightsOnly =
@@ -5047,6 +5021,14 @@ function startGuidedMeetSetup():
 }
 
 
+let pendingQuickMeet: {
+  id: string
+  previousMeetId: string | null
+  previousDivisionId: number | null
+  previousTeamId: number | null
+  previousLifterId: number | null
+} | null = null
+
 function startQuickMeetSetup():
   void {
 
@@ -5060,6 +5042,13 @@ function startQuickMeetSetup():
     )
   ) {
     return
+  }
+
+  const previousSelection = {
+    previousMeetId: selectedMeetId,
+    previousDivisionId: selectedDivisionId,
+    previousTeamId: selectedTeamId,
+    previousLifterId: selectedLifterId,
   }
 
   const meetId =
@@ -5130,6 +5119,8 @@ function startQuickMeetSetup():
     meetId
   )
 
+  pendingQuickMeet = { id: meetId, ...previousSelection }
+
   document
     .querySelector<HTMLInputElement>(
       '#editMeetName'
@@ -5175,6 +5166,7 @@ function prepareMeetCopyDraft(
     date: '',
     location:
       selectedSource.state.meet.location,
+    region: selectedSource.state.meet.region ?? null,
     resultEntryMode:
       selectedSource.state.meet
         .resultEntryMode,
@@ -5268,6 +5260,8 @@ function syncMeetWizardStepFromDom():
       draft.location =
         location.value.trim()
     }
+
+    draft.region = readMeetRegion('#meetWizardRegion')
 
     if (
       resultMode !== null
@@ -5435,6 +5429,8 @@ function validateMeetWizardStep():
 
       return false
     }
+
+    if (!validateMeetRegionInput('#meetWizardRegion')) return false
 
     return true
   }
@@ -5926,6 +5922,7 @@ function createMeetFromWizard():
             draft.date,
           location:
             draft.location,
+          region: draft.region ?? null,
           resultEntryMode:
             draft.resultEntryMode,
           platformMeetId:
@@ -6090,6 +6087,8 @@ function syncMeetCopyDraftFromDom():
       location.value.trim()
   }
 
+  draft.region = readMeetRegion('#copyMeetRegion')
+
   if (
     resultMode !== null
   ) {
@@ -6111,6 +6110,8 @@ function syncMeetCopyDraftFromDom():
 
 function createMeetFromCopy():
   void {
+
+  if (!validateMeetRegionInput('#copyMeetRegion')) return
 
   syncMeetCopyDraftFromDom()
 
@@ -6257,6 +6258,7 @@ function createMeetFromCopy():
             draft.date,
           location:
             draft.location,
+          region: draft.region ?? null,
           resultEntryMode:
             draft.resultEntryMode,
           platformMeetId:
@@ -6429,6 +6431,11 @@ function renderMeetWizardStep():
           </label>
 
           <label class="meet-wizard-field">
+            <span>Meet Region</span>
+            <select id="meetWizardRegion">${renderMeetRegionOptions(draft.region)}</select>
+          </label>
+
+          <label class="meet-wizard-field">
             <span>Result Entry</span>
             <select
               id="meetWizardResultEntryMode"
@@ -6442,7 +6449,7 @@ function renderMeetWizardStep():
                     : ''
                 }
               >
-                Best Lift
+                Best Lifts
               </option>
 
               <option
@@ -6767,6 +6774,11 @@ function renderMeetWizardStep():
         </div>
 
         <div>
+          <span>Meet Region</span>
+          <strong>${draft.region ?? 'Not entered'}</strong>
+        </div>
+
+        <div>
           <span>Result Entry</span>
           <strong>${escapeHtml(getResultEntryModeLabel(draft.resultEntryMode))}</strong>
         </div>
@@ -6976,6 +6988,11 @@ function renderCopyMeetSetup():
           </label>
 
           <label class="meet-wizard-field">
+            <span>Meet Region</span>
+            <select id="copyMeetRegion">${renderMeetRegionOptions(draft.region)}</select>
+          </label>
+
+          <label class="meet-wizard-field">
             <span>Result Entry</span>
             <select
               id="copyMeetResultEntryMode"
@@ -6989,7 +7006,7 @@ function renderCopyMeetSetup():
                     : ''
                 }
               >
-                Best Lift
+                Best Lifts
               </option>
 
               <option
@@ -7345,36 +7362,77 @@ function wireMeetSetupDialog():
 }
 
 
-function generateSelectedPlatformMeetId():
-  void {
-
-  const meet =
-    getSelectedMeet()
-
-  if (
-    meet === undefined
-  ) {
-    return
-  }
-
-  const existing =
-    meet.state.meet
-      .platformMeetId
-
-  if (
-    existing !== undefined &&
-    existing !== '' &&
-    !window.confirm(
-      `Generate a new Platform MeetID?\n\nThe current MeetID ${existing} will no longer match PlatformManager stations using the old code.`
-    )
-  ) {
-    return
-  }
-
-  meet.state.meet.platformMeetId =
-    createPlatformMeetId()
-
-  renderApp()
+function openMeetPlatformId(meetId: string, draftInput?: HTMLInputElement): void {
+  if (!draftInput && !finishActiveEdit(true, true)) return
+  const meet = localMeets.find(item => item.state.meet.id === meetId)
+  if (!meet) return
+  const dialog = document.createElement('dialog')
+  dialog.className = 'meet-id-dialog'
+  dialog.innerHTML = `
+    <form>
+      <h3 class="meet-id-heading">Platform MeetID</h3>
+      <div class="meet-id-body">
+      <p>${escapeHtml(meet.state.meet.name)}</p>
+      <label>MeetID
+        <input name="meetId" type="text" value="${escapeHtml(draftInput?.value ?? getNormalizedPlatformMeetId(meet))}"
+          pattern="[A-Za-z]{4}[0-9]{4}" maxlength="8" required autocomplete="off"
+          title="Four letters followed by four numbers" placeholder="Not set">
+      </label>
+      <p>Each platform will need this MeetID before they will be able to submit results to PowerScore.</p>
+      <p role="status" data-id-status></p>
+      </div>
+      <div class="meet-id-actions">
+        <button class="compact-button secondary-button" type="button" data-id-copy>Copy</button>
+        <button class="compact-button secondary-button" type="button" data-id-generate>Generate</button>
+        <button class="compact-button" type="submit">Save</button>
+        <button class="compact-button secondary-button" type="button" data-id-close>Close</button>
+      </div>
+    </form>`
+  const input = dialog.querySelector<HTMLInputElement>('input')!
+  const status = dialog.querySelector<HTMLElement>('[data-id-status]')!
+  dialog.querySelector('[data-id-generate]')!.addEventListener('click', () => {
+    input.value = createPlatformMeetId()
+    status.textContent = 'New ID generated. Select Save to apply it.'
+  })
+  dialog.querySelector('[data-id-copy]')!.addEventListener('click', async () => {
+    if (!input.reportValidity()) return
+    try {
+      await navigator.clipboard.writeText(input.value.toUpperCase())
+      status.textContent = 'MeetID copied.'
+    } catch {
+      input.type = 'text'
+      input.focus()
+      input.select()
+      status.textContent = 'Use Ctrl+C or Command+C to copy the selected ID.'
+    }
+  })
+  dialog.querySelector('form')!.addEventListener('submit', event => {
+    event.preventDefault()
+    const value = input.value.toUpperCase()
+    if (localMeets.some(other => other !== meet && getNormalizedPlatformMeetId(other) === value)) {
+      status.textContent = 'Another meet already uses this ID.'
+      return
+    }
+    if (draftInput) {
+      draftInput.value = value
+      draftInput.dispatchEvent(new Event('input', { bubbles: true }))
+      dialog.close()
+      return
+    }
+    meet.state.meet.platformMeetId = value
+    persistUserMeets()
+    dialog.close()
+    renderApp()
+  })
+  dialog.querySelector('[data-id-close]')!.addEventListener('click', () => dialog.close())
+  dialog.addEventListener('keydown', event => event.stopPropagation())
+  dialog.addEventListener('close', () => {
+    dialog.remove()
+    draftInput?.focus()
+  }, { once: true })
+  const editRow = draftInput?.closest('[data-edit-row]')
+  ;(editRow ?? document.body).append(dialog)
+  dialog.showModal()
 }
 
 
@@ -8103,11 +8161,26 @@ function focusElement(
 
   window.requestAnimationFrame(
     () => {
-      document
-        .querySelector<HTMLElement>(
-          selector
-        )
-        ?.focus()
+      const input = document.querySelector<HTMLElement>(selector)
+      if (!input) return
+      const row = input.closest<HTMLElement>('[data-entry-row]') ??
+        (pendingQuickMeet !== null && selector === '#editMeetName'
+          ? input.closest<HTMLElement>('[data-edit-row="meet"]') : null)
+      if (row) {
+        // Reveal the entire new row, rather than relying on input focus scrolling.
+        let list = row.parentElement
+        while (list && !['auto', 'scroll'].includes(getComputedStyle(list).overflowY)) {
+          list = list.parentElement
+        }
+        if (list) {
+          const bounds = list.getBoundingClientRect()
+          const entry = row.getBoundingClientRect()
+          if (entry.bottom > bounds.bottom || entry.top < bounds.top) {
+            list.scrollTop = list.scrollHeight
+          }
+        }
+      }
+      input.focus()
     }
   )
 }
@@ -8167,6 +8240,8 @@ function cancelActiveEntry():
 function clearActiveEdit():
   void {
 
+  pendingQuickMeet = null
+
   activeEdit =
     null
 
@@ -8221,6 +8296,8 @@ function getEditEntitySnapshot(
         meet.state.meet.date,
       location:
         meet.state.meet.location,
+      region: meet.state.meet.region ?? null,
+      platformMeetId: getNormalizedPlatformMeetId(meet),
       resultEntryMode:
         meet.state.meet
           .resultEntryMode,
@@ -8328,6 +8405,7 @@ function getEditEntitySnapshot(
       lifter.isExtraLifter,
     status:
       lifter.status,
+    teamId: lifter.teamId === null ? '' : String(lifter.teamId),
   })
 }
 
@@ -8376,6 +8454,8 @@ function getEditFormSnapshot(
         date.value,
       location:
         location.value.trim(),
+      region: readMeetRegion('#editMeetRegion'),
+      platformMeetId: document.querySelector<HTMLInputElement>('#editMeetPlatformId')?.value.trim().toUpperCase() ?? '',
       resultEntryMode:
         mode.value,
     })
@@ -8575,6 +8655,35 @@ function hasActiveEditChanges():
 }
 
 
+function renderMeetRegionOptions(region: number | null | undefined): string {
+  return `<option value="" ${region == null || region < 1 || region > 6 ? 'selected' : ''}>Not set</option>` +
+    [1, 2, 3, 4, 5, 6].map(value => `<option value="${value}" ${region === value ? 'selected' : ''}>${value}</option>`).join('')
+}
+
+function readMeetRegion(selector: string): number | null {
+  const input = document.querySelector<HTMLSelectElement>(selector)
+  return !input || input.value.trim() === '' ? null : Number(input.value)
+}
+
+function validateMeetRegionInput(selector: string): boolean {
+  const input = document.querySelector<HTMLSelectElement>(selector)
+  return !input || input.reportValidity()
+}
+
+
+function validateMeetIdEntry(selector: string, currentMeetId?: string): boolean {
+  const input = document.querySelector<HTMLInputElement>(selector)
+  if (!input) return true
+  const value = input.value.trim().toUpperCase()
+  input.setCustomValidity('')
+  if (value !== '' && !/^[A-Z]{4}[0-9]{4}$/.test(value)) {
+    input.setCustomValidity('Use four letters followed by four numbers, or leave the MeetID blank.')
+  } else if (value !== '' && localMeets.some(meet => meet.state.meet.id !== currentMeetId && getNormalizedPlatformMeetId(meet) === value)) {
+    input.setCustomValidity('Another meet already uses this MeetID.')
+  }
+  return input.reportValidity()
+}
+
 function saveMeetEdit(
   target: EditTarget,
 ): boolean {
@@ -8630,6 +8739,10 @@ function saveMeetEdit(
 
     return false
   }
+
+  if (!validateMeetRegionInput('#editMeetRegion') || !validateMeetIdEntry('#editMeetPlatformId', meet.state.meet.id)) return false
+  meet.state.meet.platformMeetId = document.querySelector<HTMLInputElement>('#editMeetPlatformId')?.value.trim().toUpperCase() || undefined
+  meet.state.meet.region = readMeetRegion('#editMeetRegion')
 
   meet.state.meet.name =
     name
@@ -9094,6 +9207,15 @@ function saveLifterEdit(
     return false
   }
 
+  const teamId = platformTeamInput === null ? lifter.teamId :
+    platformTeamInput.value === '' ? null : Number(platformTeamInput.value)
+  if (teamId !== null && (!meet.state.teams.some(team => team.id === teamId) ||
+      !meet.divisionTeams.some(link => link.divisionId === lifter.divisionId && link.teamId === teamId))) {
+    window.alert('Select a team registered in this division.')
+    platformTeamInput?.focus()
+    return false
+  }
+
   let updated:
     Lifter = {
       ...lifter,
@@ -9102,13 +9224,7 @@ function saveLifterEdit(
       lastName,
       bodyWeight,
       grade,
-      teamId:
-        platformTeamInput === null ||
-        platformTeamInput.value === ''
-          ? lifter.teamId
-          : Number(
-              platformTeamInput.value
-            ),
+      teamId,
       equipmentType:
         equipmentInput.value as
           Lifter['equipmentType'],
@@ -9261,7 +9377,7 @@ function commitActiveEdit(
 
 
 function finishActiveEdit(
-  promptIfChanged: boolean,
+  saveIfChanged: boolean,
   renderAfter: boolean = true,
 ): boolean {
 
@@ -9271,22 +9387,8 @@ function finishActiveEdit(
     return true
   }
 
-  if (
-    promptIfChanged &&
-    hasActiveEditChanges()
-  ) {
-    const saveChanges =
-      window.confirm(
-        'Save changes? Select OK to save or Cancel to discard the changes.'
-      )
-
-    if (
-      saveChanges
-    ) {
-      return commitActiveEdit(
-        renderAfter
-      )
-    }
+  if (saveIfChanged && hasActiveEditChanges()) {
+    return commitActiveEdit(renderAfter)
   }
 
   clearActiveEdit()
@@ -9557,6 +9659,8 @@ function startLifterEntry():
 function commitNewMeet():
   void {
 
+  if (!validateMeetRegionInput('#newMeetRegion') || !validateMeetIdEntry('#newMeetPlatformId')) return
+
   const nameInput =
     document.querySelector<HTMLInputElement>(
       '#newMeetName'
@@ -9615,6 +9719,9 @@ function commitNewMeet():
 
           date:
             dateInput.value,
+
+          region: readMeetRegion('#newMeetRegion'),
+          platformMeetId: document.querySelector<HTMLInputElement>('#newMeetPlatformId')?.value.trim().toUpperCase() || undefined,
 
           location:
             locationInput.value.trim(),
@@ -10625,7 +10732,6 @@ function renderShortcutHelpDialog():
           <span><kbd>e</kbd> Equipped</span>
           <span><kbd>u</kbd> Unequipped</span>
           <span><kbd>w</kbd> Enter BWT</span>
-          <span><kbd>3 digits</kbd> Set BWT directly (for example, 094)</span>
         </div>
 
         <div class="shortcut-help-group">
@@ -10633,6 +10739,10 @@ function renderShortcutHelpDialog():
           <span><kbd>↑</kbd> / <kbd>↓</kbd> Move selection</span>
           <span><kbd>Enter</kbd> Edit focused row</span>
           <span>Double-click a row to edit it</span>
+          <span>While editing: <kbd>Enter</kbd> saves; <kbd>Esc</kbd> discards changes</span>
+          <span>Click away or move focus outside the edit row to save automatically</span>
+          <span><kbd>Tab</kbd> moves between fields; edits stay open within the row</span>
+          <span><kbd>Esc</kbd> cancels an untouched new entry</span>
         </div>
       </div>
 
@@ -18688,6 +18798,9 @@ function renderExpeditorPrintSheets():
               : ''
           }"
         >
+          ${expeditorOptions.includeDividingLine
+            ? `<div class="expeditor-cut-guide" aria-hidden="true">${'<span></span>'.repeat(8)}</div>`
+            : ''}
           ${renderExpeditorCard(
             cards[index + 1]
           )}
@@ -19290,6 +19403,10 @@ function validateImportedMeet(
     'location',
     'Meet location'
   )
+
+  if (meet.region != null && (typeof meet.region !== 'number' || !Number.isSafeInteger(meet.region) || meet.region < 0 || meet.region > 999)) {
+    throw new Error('Meet region must be a whole number from 0 to 999.')
+  }
 
   const resultEntryMode =
     requireImportedString(
@@ -20469,7 +20586,7 @@ function renderTools():
                       : ''
                   }
                 >
-                Include dividing line between cards
+                Include cut line between cards
               </label>
             </div>
 
@@ -21322,7 +21439,7 @@ function renderHelp():
             <ol class="help-step-list">
               <li>
                 <strong>Select or create the meet.</strong>
-                Enter the meet name, date, location, and result-entry mode.
+                Enter the meet name, date, location, region, and result-entry mode.
               </li>
 
               <li>
@@ -21396,7 +21513,7 @@ function renderHelp():
 
             <div class="help-callout">
               <strong>Near the end of an event:</strong>
-              Use Review Missing Results to check all remaining blank or zero entries for active lifters.
+              Lift weights that are not multiples of 5 are flagged automatically for active lifters. Use Review Missing Results to check all remaining blanks and zeros.
             </div>
           </article>
 
@@ -21449,7 +21566,9 @@ function renderHelp():
           <article class="help-reference-card">
             <h3>MeetID</h3>
             <p>
-              Generate the MeetID on Registration. It uses four letters followed by four numbers.
+              Use the key icon before Edit in the Registration meet row to set, generate,
+              view, or copy its MeetID. Select Save to apply a new ID.
+              It uses four letters followed by four numbers.
               Enter the same MeetID into every PlatformManager station for the meet.
             </p>
           </article>
@@ -21518,6 +21637,14 @@ function renderHelp():
             Registration and Competition both include a Shortcut Help button in the navigation bar.
             Use it for the keyboard commands available on the page you are working in.
           </p>
+          <p>
+            When editing a meet, division, team, or lifter in Registration, Enter saves
+            your changes. Clicking away or moving focus outside the row also saves
+            automatically, without a confirmation prompt. Tab between fields in the
+            same row to keep editing. Escape discards changes; it also cancels an
+            untouched new entry. Invalid entries must be corrected before saving.
+            Bulk Edit retains its separate Save Changes and Cancel controls.
+          </p>
         </div>
 
         <div class="help-shortcut-examples">
@@ -21548,9 +21675,9 @@ function renderHelp():
 
         <div class="help-training-meet-grid">
           <div>
-            <h3>Best Lift Training</h3>
+            <h3>Best Lifts Training</h3>
             <p>
-              MeetID <strong>TRNG1001</strong>. Uses the Best Lift entry mode.
+              MeetID <strong>TRNG1001</strong>. Uses the Best Lifts entry mode.
               Squat imports are intentionally clean across all six platforms.
               Bench introduces an unknown lifter later in the sequence,
               and Deadlift adds missing-result and status scenarios on selected platforms.
@@ -21562,7 +21689,7 @@ function renderHelp():
                 type="button"
                 class="compact-button"
               >
-                Open Best Lift Training
+                Open Best Lifts Training
               </button>
 
               <button
@@ -21570,7 +21697,7 @@ function renderHelp():
                 type="button"
                 class="compact-button secondary-button"
               >
-                Reset Best Lift Training
+                Reset Best Lifts Training
               </button>
             </div>
           </div>
@@ -21623,9 +21750,9 @@ function renderHelp():
 
         <div class="help-reference-grid">
           <article class="help-reference-card">
-            <h3>PowerScore Test - Best Lift</h3>
+            <h3>PowerScore Test - Best Lifts</h3>
             <p>
-              Uses the same realistic roster and scenarios as Best Lift Training,
+              Uses the same realistic roster and scenarios as Best Lifts Training,
               but all simulated PlatformManager results are already loaded.
             </p>
           </article>
@@ -21679,7 +21806,7 @@ function getResultEntryModeLabel(
   return resultEntryMode ===
     'all-attempts'
       ? 'All Attempts'
-      : 'Best Lift'
+      : 'Best Lifts'
 }
 
 
@@ -21711,30 +21838,33 @@ function renderMeetRows():
                 data-edit-row="meet"
               >
                 <div class="meet-entry-fields edit-fields">
-                  <input
+                  <label class="meet-field meet-field-name"><span>Meet name</span><input
                     id="editMeetName"
                     type="text"
                     value="${escapeHtml(meet.name)}"
                     autocomplete="off"
                     aria-label="Meet name"
-                  >
+                  ></label>
 
-                  <input
+                  <label class="meet-field meet-field-date"><span>Date</span><input
                     id="editMeetDate"
                     type="date"
                     value="${escapeHtml(meet.date)}"
                     aria-label="Meet date"
-                  >
+                  ></label>
 
-                  <input
+                  <label class="meet-field meet-field-location"><span>Location</span><input
                     id="editMeetLocation"
                     type="text"
                     value="${escapeHtml(meet.location)}"
                     autocomplete="off"
                     aria-label="Meet location"
-                  >
+                  ></label>
 
-                  <select
+                  <label class="meet-field meet-field-region"><span>Region</span>
+                    <select id="editMeetRegion">${renderMeetRegionOptions(meet.region)}</select>
+                  </label>
+                  <label class="meet-field meet-field-resultentrymode"><span>Meet type</span><select
                     id="editMeetResultEntryMode"
                     aria-label="Meet result entry mode"
                   >
@@ -21747,7 +21877,7 @@ function renderMeetRows():
                           : ''
                       }
                     >
-                      Best Lift
+                      Best Lifts
                     </option>
 
                     <option
@@ -21761,7 +21891,22 @@ function renderMeetRows():
                     >
                       All Attempts
                     </option>
-                  </select>
+                  </select></label>
+                  <div class="meet-field"><label for="editMeetPlatformId">MeetID</label>
+                    <div class="meet-id-entry-controls">
+                    <input id="editMeetPlatformId" type="text" value="${escapeHtml(meet.platformMeetId ?? '')}"
+                      maxlength="8" placeholder="Not set" autocomplete="off"
+                      title="Four letters followed by four numbers. Use the same ID in PlatformManager.">
+                    <button type="button" class="row-edit meet-id-button"
+                      data-meet-platform-id="${escapeHtml(meet.id)}" data-meet-id-draft
+                      title="Set, view, or copy Platform MeetID" aria-label="Set, view, or copy Platform MeetID">
+                      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2" />
+                        <path d="M12 12L21 21M17 17L20 14M19 19L22 16" fill="none" stroke="currentColor" stroke-width="2" />
+                      </svg>
+                    </button>
+                    </div>
+                  </div>
                 </div>
 
                 <div></div>
@@ -21811,6 +21956,7 @@ function renderMeetRows():
                   }
                 </span>
 
+                <span class="meet-row-region">Region: ${meet.region ?? 'Not set'}</span>
                 <span class="meet-row-mode">
                   ${
                     getResultEntryModeLabel(
@@ -21818,6 +21964,16 @@ function renderMeetRows():
                     )
                   }
                 </span>
+              </button>
+
+              <button type="button" class="row-edit meet-id-button"
+                data-meet-platform-id="${escapeHtml(meet.id)}"
+                title="Set, view, or copy Platform MeetID"
+                aria-label="Platform MeetID for ${escapeHtml(meet.name)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M12 12L21 21M17 17L20 14M19 19L22 16" fill="none" stroke="currentColor" stroke-width="2" />
+                </svg>
               </button>
 
               <button
@@ -21862,39 +22018,47 @@ function renderMeetRows():
             data-entry-row="meet"
           >
             <div class="meet-entry-fields">
-              <input
+              <label class="meet-field meet-field-name"><span>Meet name</span><input
                 id="newMeetName"
                 type="text"
                 placeholder="Meet name"
                 autocomplete="off"
                 aria-label="New meet name"
-              >
+              ></label>
 
-              <input
+              <label class="meet-field meet-field-date"><span>Date</span><input
                 id="newMeetDate"
                 type="date"
                 aria-label="New meet date"
-              >
+              ></label>
 
-              <input
+              <label class="meet-field meet-field-location"><span>Location</span><input
                 id="newMeetLocation"
                 type="text"
                 placeholder="Location"
                 autocomplete="off"
                 aria-label="New meet location"
-              >
+              ></label>
 
-              <select
+              <label class="meet-field meet-field-region"><span>Region</span>
+                    <select id="newMeetRegion">${renderMeetRegionOptions(null)}</select>
+                  </label>
+                  <label class="meet-field meet-field-resultentrymode"><span>Meet type</span><select
                 id="newMeetResultEntryMode"
                 aria-label="New meet result entry mode"
               >
                 <option value="best-lift-only">
-                  Best Lift
+                  Best Lifts
                 </option>
                 <option value="all-attempts">
                   All Attempts
                 </option>
-              </select>
+              </select></label>
+                  <label class="meet-field"><span>MeetID</span>
+                    <input id="newMeetPlatformId" type="text" value=""
+                      maxlength="8" placeholder="Not set" autocomplete="off"
+                      title="Four letters followed by four numbers. Use the same ID in PlatformManager.">
+                  </label>
             </div>
           </div>
         `
@@ -22409,10 +22573,12 @@ function renderRegistrationSidebar():
   const division =
     getSelectedDivision()
 
+  const divisionCount = meet?.state.divisions.length ?? 0
+  const teamCount = getTeamsForSelectedDivision().length
+
   return `
     <div
       class="registration-sidebar"
-      style="--registration-meet-panel-height: ${registrationMeetPanelHeight}px; --registration-division-panel-height: ${registrationDivisionPanelHeight}px;"
     >
 
       <section
@@ -22424,7 +22590,7 @@ function renderRegistrationSidebar():
             <strong>Meets</strong>
 
             <span class="item-count">
-              ${localMeets.length}
+              ${localMeets.length} ${localMeets.length === 1 ? 'meet' : 'meets'}
             </span>
           </div>
 
@@ -22455,13 +22621,23 @@ function renderRegistrationSidebar():
 
       </section>
 
+      <button type="button" id="toggleRegistrationSetup"
+        class="registration-setup-toggle"
+        aria-expanded="${!registrationSetupCollapsed}"
+        aria-label="${registrationSetupCollapsed ? 'Expand' : 'Collapse'} Meets and Divisions"
+        title="${registrationSetupCollapsed ? 'Expand' : 'Collapse'} Meets and Divisions">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+          <path d="M3 7 L8 3 L13 7 M3 13 L8 9 L13 13" fill="none" stroke="currentColor" stroke-width="2" />
+        </svg>
+      </button>
+
       <div
         class="registration-sidebar-resizer"
-        data-registration-sidebar-resizer="meet-division"
+        data-registration-sidebar-resizer="rows" tabindex="0"
         role="separator"
         aria-orientation="horizontal"
-        aria-label="Resize Meets and Divisions sections"
-        title="Drag to resize; double-click to expand Meets to fit its rows"
+        aria-label="Resize setup and roster sections"
+        title="Drag to resize; Double-click to autosize"
       >
         <span></span>
       </div>
@@ -22476,13 +22652,7 @@ function renderRegistrationSidebar():
             <strong>Divisions</strong>
 
             <span class="item-count">
-              ${
-                meet
-                  ?.state
-                  .divisions
-                  .length ??
-                0
-              }
+              ${divisionCount} ${divisionCount === 1 ? 'division' : 'divisions'}
             </span>
           </div>
 
@@ -22507,16 +22677,7 @@ function renderRegistrationSidebar():
 
       </section>
 
-      <div
-        class="registration-sidebar-resizer"
-        data-registration-sidebar-resizer="division-team"
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize Divisions and Teams sections"
-        title="Drag to resize; double-click to expand Divisions to fit its rows"
-      >
-        <span></span>
-      </div>
+
 
 
       <section
@@ -22528,12 +22689,13 @@ function renderRegistrationSidebar():
             <strong>Teams</strong>
 
             <span class="item-count">
-              ${
-                getTeamsForSelectedDivision()
-                  .length
-              }
+              ${teamCount} ${teamCount === 1 ? 'team' : 'teams'}
             </span>
           </div>
+
+          <span class="team-division-name" title="${escapeHtml(division?.name ?? '')}">
+            ${escapeHtml(division?.name ?? '')}
+          </span>
 
           <button
             id="addTeam"
@@ -22558,6 +22720,28 @@ function renderRegistrationSidebar():
 
     </div>
   `
+}
+
+
+function getLifterReadinessTooltip(lifter: Lifter, meet: LocalMeet): string {
+  if (isPlatformDivisionRequired(lifter)) return 'Assign this lifter to a division.'
+  if (isPlatformRegistrationIncomplete(lifter)) return 'Complete registration for this imported lifter in Platform Issues.'
+  if (lifter.status !== 'active') return `Not competing: ${lifter.status}.`
+  const division = meet.state.divisions.find(item => item.id === lifter.divisionId)
+  if (!division) return 'Assign this lifter to a valid division.'
+  try {
+    const readiness = validateLifterCompetitionReadiness(lifter, meet.state, getDivisionRules(division))
+    const messages = {
+      BODY_WEIGHT_REQUIRED: 'Enter a valid body weight.',
+      WEIGHT_CLASS_REQUIRED: 'Assign a weight class.',
+      INVALID_WEIGHT_CLASS: 'Correct the weight class for this body weight and division.',
+      DIVISION_NOT_FOUND: 'Assign a valid division.',
+      TEAM_NOT_FOUND: 'Assign a valid team.',
+    }
+    return readiness.ready ? 'Ready to compete.' : readiness.errors.map(error => messages[error.code]).join(' ')
+  } catch {
+    return 'Assign a valid rule set to this division.'
+  }
 }
 
 
@@ -22642,14 +22826,14 @@ function getLifterSelectionLabel(
     team !== undefined
   ) {
     return (
+      division.name +
+      ' · ' +
       team.name +
       (
         team.isBTeam === true
           ? ' (B Team)'
           : ''
-      ) +
-      ' · ' +
-      division.name
+      )
     )
   }
 
@@ -22657,8 +22841,8 @@ function getLifterSelectionLabel(
     division !== undefined
   ) {
     return (
-      'All Teams · ' +
-      division.name
+      division.name +
+      ' · All Teams'
     )
   }
 
@@ -22710,7 +22894,7 @@ function shouldShowLifterTeamColumn():
 
   return (
     selectedDivisionId !== null &&
-    selectedTeamId === null
+    (selectedTeamId === null || activeEdit?.type === 'lifter')
   )
 }
 
@@ -23302,8 +23486,9 @@ function renderLifterEditRow(
       <input
         id="editLifterNumber"
         class="grid-input number-input"
-        type="number"
-        min="1"
+        type="text"
+        inputmode="numeric"
+        pattern="[0-9]+"
         value="${lifter.lifterNumber}"
         aria-label="Lifter number"
       >
@@ -23332,16 +23517,13 @@ function renderLifterEditRow(
 
       ${
         showTeamColumn
-          ? isPlatformRegistrationIncomplete(
-              lifter
-            )
-            ? `
+          ? `
               <select
                 id="editLifterTeam"
                 class="grid-select"
                 aria-label="Team"
               >
-                <option value="">Select team</option>
+                <option value="" ${lifter.teamId === null ? 'selected' : ''}>Unattached</option>
                 ${
                   meet.state.teams
                     .filter(
@@ -23359,14 +23541,6 @@ function renderLifterEditRow(
                     .join('')
                 }
               </select>
-            `
-            : `
-              <div
-                class="entry-fixed-cell"
-                title="${escapeHtml(getLifterTeamName(meet, lifter))}"
-              >
-                ${escapeHtml(getLifterTeamName(meet, lifter))}
-              </div>
             `
           : ''
       }
@@ -23589,7 +23763,7 @@ function renderRegisteredLifterRows(
               ${getLifterTeamStatusCode(
                 meet,
                 lifter
-              )}
+              ).replace(/^BT?$/, 'BTeam')}
             </div>
 
             <div class="cell-lifter-status">
@@ -23599,6 +23773,7 @@ function renderRegisteredLifterRows(
             </div>
 
             <div
+              title="${escapeHtml(getLifterReadinessTooltip(lifter, meet))}"
               class="readiness ${
                 readiness === 'Ready'
                   ? 'ready'
@@ -24302,8 +24477,9 @@ function renderBulkEditRow(
     >
       <input
         class="bulk-edit-input number-input"
-        type="number"
-        min="1"
+        type="text"
+        inputmode="numeric"
+        pattern="[0-9]+"
         value="${lifter.lifterNumber}"
         data-bulk-field="lifterNumber"
         data-bulk-col="0"
@@ -25408,6 +25584,10 @@ function wireSelectAllOnEditableInputs():
     )
     .forEach(
       input => {
+        let selectingOnInitialClick = false
+        input.addEventListener('mousedown', () => {
+          selectingOnInitialClick = document.activeElement !== input
+        })
 
         input.addEventListener(
           'focus',
@@ -25427,7 +25607,10 @@ function wireSelectAllOnEditableInputs():
         input.addEventListener(
           'mouseup',
           event => {
-            event.preventDefault()
+            if (!input.closest('[data-edit-row]') || selectingOnInitialClick) {
+              event.preventDefault()
+            }
+            selectingOnInitialClick = false
           }
         )
       }
@@ -26256,7 +26439,7 @@ function renderRegistration():
         : ''
     }">
 
-      <div class="registration-layout">
+      <div class="registration-layout ${registrationSetupCollapsed ? 'setup-collapsed' : ''}" style="--registration-top-height: ${registrationMeetPanelHeight}px;">
 
         ${renderRegistrationSidebar()}
 
@@ -26275,7 +26458,7 @@ function renderRegistration():
 
                   <span>
                     Create or select a meet
-                    on the left to begin.
+                    above to begin.
                   </span>
 
                 </div>
@@ -26363,50 +26546,6 @@ function renderRegistration():
                           </button>
                         `
                     }
-                  </div>
-
-                  <div class="registration-platform-meet-id">
-                    <span>Platform MeetID:</span>
-                    ${
-                      meet.state.meet.platformMeetId
-                        ? `
-                          <input
-                            id="platformMeetIdDisplay"
-                            type="password"
-                            value="${escapeHtml(getNormalizedPlatformMeetId(meet))}"
-                            readonly
-                            autocomplete="off"
-                            aria-label="Platform MeetID"
-                            style="width:92px; font-family:monospace; text-align:center;"
-                          >
-                          <button
-                            id="viewPlatformMeetId"
-                            type="button"
-                            class="compact-button secondary-button"
-                          >
-                            View
-                          </button>
-                          <button
-                            id="copyPlatformMeetId"
-                            type="button"
-                            class="compact-button secondary-button"
-                          >
-                            Copy
-                          </button>
-                        `
-                        : '<strong>Not generated</strong>'
-                    }
-                    <button
-                      id="generatePlatformMeetId"
-                      type="button"
-                      class="compact-button secondary-button"
-                    >
-                      ${
-                        meet.state.meet.platformMeetId
-                          ? 'Regenerate'
-                          : 'Generate'
-                      }
-                    </button>
                   </div>
 
                   <div class="registration-help">
@@ -27563,10 +27702,29 @@ function getCompetitionWeightClasses(
 }
 
 
+function getFlaggedCompetitionWeightClasses(meet: LocalMeet): Set<string> {
+  const division = getSelectedDivision()
+  const flagged = new Set<string>()
+  const lifts: CompetitionLift[] = ['squat', 'bench', 'deadlift']
+  const attempts: CompetitionAttemptKey[] = ['attempt1', 'attempt2', 'attempt3']
+  for (const lifter of meet.state.lifters) {
+    if (lifter.divisionId !== division?.id || lifter.weightClass == null) continue
+    const hasFlag = lifts.some(lift =>
+      meet.state.meet.resultEntryMode === 'all-attempts'
+        ? attempts.some(attempt => isAttemptMissingForCompetition(meet, lifter, lift, attempt))
+        : isBestLiftMissingForCompetition(meet, lifter, lift)
+    )
+    if (hasFlag) flagged.add(lifter.weightClass)
+  }
+  return flagged
+}
+
+
 function renderCompetitionWeightClassTabs(
   meet: LocalMeet,
 ): string {
 
+  const flaggedClasses = getFlaggedCompetitionWeightClasses(meet)
   const weightClasses =
     getCompetitionWeightClasses(
       meet
@@ -27584,7 +27742,7 @@ function renderCompetitionWeightClassTabs(
             weightClass => `
               <button
                 type="button"
-                class="competition-weight-tab ${
+                class="competition-weight-tab ${flaggedClasses.has(weightClass) ? 'competition-weight-flagged' : ''} ${
                   weightClass ===
                   selectedCompetitionWeightClass
                     ? 'active'
@@ -27608,7 +27766,7 @@ function renderCompetitionWeightClassTabs(
 
       <button
         type="button"
-        class="competition-weight-tab ${
+        class="competition-weight-tab ${flaggedClasses.size > 0 ? 'competition-weight-flagged' : ''} ${
           selectedCompetitionWeightClass ===
           null
             ? 'active'
@@ -27635,10 +27793,29 @@ function renderCompetitionDivisionTabs(
 ): string {
 
   if (
-    meet.state.divisions.length <=
-    1
+    meet.state.divisions.length === 0 ||
+    (!LIVE_MEETS_IN_DIVISION_TABS && meet.state.divisions.length <= 1)
   ) {
     return ''
+  }
+
+  if (LIVE_MEETS_IN_DIVISION_TABS) {
+    return `<div class="competition-division-tabs" role="group" aria-label="Divisions and LiveMeets">
+      ${meet.state.divisions.map(division => `
+        <div class="competition-division-tab competition-division-tab-group ${division.id === selectedDivisionId ? 'active' : ''}">
+          <button type="button" class="competition-division-select"
+            data-competition-division="${division.id}"
+            aria-pressed="${division.id === selectedDivisionId}">${escapeHtml(division.name)}</button>
+          ${getLiveMeetDestination(division.ruleSet) === undefined ? '' : `
+            <button type="button" class="compact-button secondary-button competition-tab-livemeets"
+              data-send-division-to-livemeets="${division.id}"
+              ${liveMeetUploads.has(`${meet.state.meet.id}:${division.id}`) ? 'disabled' : ''}
+              aria-label="Send ${escapeHtml(division.name)} to LiveMeets"
+              title="Send ${escapeHtml(division.name)} to LiveMeets">
+              ${liveMeetUploads.has(`${meet.state.meet.id}:${division.id}`) ? 'Sending...' : 'Send To LiveMeets'}
+            </button>`}
+        </div>`).join('')}
+    </div>`
   }
 
   return `
@@ -27679,32 +27856,6 @@ function renderCompetitionDivisionTabs(
 }
 
 
-function getCompetitionStatusSummary(
-  meet: LocalMeet,
-  lifter: Lifter,
-): string {
-
-  const codes =
-    [
-      getLifterTeamStatusCode(
-        meet,
-        lifter
-      ),
-      getLifterStatusCode(
-        lifter
-      ),
-    ].filter(
-      value =>
-        value !== ''
-    )
-
-  return codes.length ===
-    0
-      ? '—'
-      : codes.join(' / ')
-}
-
-
 function getMissingResultsReviewKey(
   meet: LocalMeet,
   divisionId: number,
@@ -27736,6 +27887,8 @@ function isBestLiftMissingForCompetition(
   lifter: Lifter,
   lift: CompetitionLift,
 ): boolean {
+  if (lifter.status !== 'active') return false
+
 
   const reviewEnabled =
     lifter.divisionId !== null &&
@@ -27743,15 +27896,6 @@ function isBestLiftMissingForCompetition(
       meet,
       lifter.divisionId
     )
-
-  if (
-    isBestLiftResultComplete(
-      lifter,
-      lift
-    )
-  ) {
-    return false
-  }
 
   if (
     isBestLiftResultMissing(
@@ -27764,6 +27908,15 @@ function isBestLiftMissingForCompetition(
   }
 
   if (
+    isBestLiftResultComplete(
+      lifter,
+      lift
+    )
+  ) {
+    return false
+  }
+
+  if (
     lifter.status !==
       'active'
   ) {
@@ -27771,19 +27924,7 @@ function isBestLiftMissingForCompetition(
   }
 
   const competitionLifters =
-    getCompetitionLifters(
-      meet
-    )
-
-  if (
-    hasLaterBestLiftResultInSequence(
-      lifter,
-      competitionLifters,
-      lift
-    )
-  ) {
-    return true
-  }
+    meet.state.lifters
 
   if (
     isPlatformManagerCreatedLifter(
@@ -27809,6 +27950,8 @@ function isAttemptMissingForCompetition(
   lift: CompetitionLift,
   attemptKey: CompetitionAttemptKey,
 ): boolean {
+  if (lifter.status !== 'active') return false
+
 
   const reviewEnabled =
     lifter.divisionId !== null &&
@@ -27816,16 +27959,6 @@ function isAttemptMissingForCompetition(
       meet,
       lifter.divisionId
     )
-
-  if (
-    isAttemptResultComplete(
-      lifter,
-      lift,
-      attemptKey
-    )
-  ) {
-    return false
-  }
 
   if (
     isAttemptResultMissing(
@@ -27839,6 +27972,16 @@ function isAttemptMissingForCompetition(
   }
 
   if (
+    isAttemptResultComplete(
+      lifter,
+      lift,
+      attemptKey
+    )
+  ) {
+    return false
+  }
+
+  if (
     lifter.status !==
       'active'
   ) {
@@ -27846,20 +27989,7 @@ function isAttemptMissingForCompetition(
   }
 
   const competitionLifters =
-    getCompetitionLifters(
-      meet
-    )
-
-  if (
-    hasLaterAttemptResultInSequence(
-      lifter,
-      competitionLifters,
-      lift,
-      attemptKey
-    )
-  ) {
-    return true
-  }
+    meet.state.lifters
 
   if (
     isPlatformManagerCreatedLifter(
@@ -27969,6 +28099,13 @@ function renderCompetitionAttemptHeader(
 function updateCompetitionMissingResultIndicators(
   meet: LocalMeet,
 ): void {
+  const flaggedClasses = getFlaggedCompetitionWeightClasses(meet)
+  document.querySelectorAll<HTMLElement>('[data-competition-weight-class]').forEach(tab => {
+    const weightClass = tab.dataset.competitionWeightClass!
+    tab.classList.toggle('competition-weight-flagged',
+      weightClass === '' ? flaggedClasses.size > 0 : flaggedClasses.has(weightClass))
+  })
+
 
   document
     .querySelectorAll<HTMLInputElement>(
@@ -28277,13 +28414,6 @@ function renderBestLiftCompetitionRows(
             data-best-total="${lifter.id}"
           >
             ${formatCompetitionDisplayWeight(total)}
-          </div>
-
-          <div
-            class="competition-center"
-            data-competition-status="${lifter.id}"
-          >
-            ${escapeHtml(getCompetitionStatusSummary(meet, lifter))}
           </div>
 
           <div
@@ -31897,12 +32027,12 @@ function showCompetitionProgressDialog():
         reviewEnabled
           ? `
             <div class="competition-progress-review-note">
-              Missing Results Review is ON. Every blank or zero result for an Active lifter is now treated as missing and is flagged on the Competition page.
+              Missing Results Review is ON. Blanks, zeros, and lift weights that are not multiples of 5 for Active lifters are flagged on the Competition page.
             </div>
           `
           : `
             <div class="competition-progress-review-note neutral">
-              Normal monitoring is active. Started result sets that are short are counted in Missing Results. Use the Review Missing Results button on the Competition page near the end of an event to scan all remaining blanks and zeros.
+              Normal monitoring is active. Lift weights that are not multiples of 5 are flagged automatically for active lifters. Started result sets that are short are counted in Missing Results. Use the Review Missing Results button near the end of an event to scan all remaining blanks and zeros.
             </div>
           `
       }
@@ -32085,6 +32215,17 @@ function renderCompetition():
               }
             </button>
 
+          </div>
+
+        </div>
+
+        ${
+          division === undefined
+            ? ''
+            : `
+              <div class="competition-weight-toolbar">
+                ${renderCompetitionWeightClassTabs(meet)}
+                <div class="competition-weight-actions">
             <button
               id="showCompetitionProgress"
               type="button"
@@ -32118,16 +32259,22 @@ function renderCompetition():
                   : 'Review Missing Results'
               }
             </button>
-          </div>
-
-        </div>
-
-        ${
-          division === undefined
-            ? ''
-            : renderCompetitionWeightClassTabs(
-                meet
-              )
+                </div>
+                <div class="competition-livemeets-actions" role="group" aria-label="LiveMeets division uploads">
+                  ${(LIVE_MEETS_IN_DIVISION_TABS ? [] : meet.state.divisions).filter(liveDivision => getLiveMeetDestination(liveDivision.ruleSet) !== undefined).map(liveDivision => `
+                    <button
+                      data-send-division-to-livemeets="${liveDivision.id}"
+                      type="button"
+                      class="compact-button secondary-button competition-livemeets-button"
+                      ${liveMeetUploads.has(`${meet.state.meet.id}:${liveDivision.id}`) ? 'disabled' : ''}
+                      title="Send ${escapeHtml(liveDivision.name)} to LiveMeets"
+                    >
+                      Send ${escapeHtml(liveDivision.name)} to LiveMeets
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            `
         }
 
         <div class="competition-grid-wrap">
@@ -32200,7 +32347,6 @@ function renderCompetition():
                     ${renderCompetitionSortHeader(getMissingHeaderLabel('Best Deadlift', doesBestLiftColumnHaveMissingResults(meet, 'deadlift')), 'bestDeadlift', doesBestLiftColumnHaveMissingResults(meet, 'deadlift') ? 'competition-header-missing-result' : '', 'best-deadlift')}
                     ${renderCompetitionSortHeader('SubTotal', 'subtotal')}
                     ${renderCompetitionSortHeader('Total', 'total')}
-                    <div>Status</div>
                     <div>Readiness</div>
                   </div>
 
@@ -32455,20 +32601,6 @@ function updateCompetitionLifterStatusDisplays(
       )
     }
   }
-
-  document
-    .querySelectorAll<HTMLElement>(
-      `[data-competition-status="${lifter.id}"]`
-    )
-    .forEach(
-      element => {
-        element.textContent =
-          getCompetitionStatusSummary(
-            meet,
-            lifter
-          )
-      }
-    )
 
   updateCompetitionResultEditingState(
     lifter
@@ -33533,6 +33665,35 @@ function wireCompetition():
   }
 
   startPlatformResultsAvailabilityPolling()
+
+  document.querySelectorAll<HTMLButtonElement>('[data-send-division-to-livemeets]').forEach(button => {
+    button.addEventListener('click', async () => {
+      const divisionId = Number(button.dataset.sendDivisionToLivemeets)
+      const division = meet.state.divisions.find(item => item.id === divisionId)
+      const key = `${meet.state.meet.id}:${divisionId}`
+      if (!division || liveMeetUploads.has(key)) return
+      try {
+        const file = buildLiveMeetFile(meet, divisionId)
+        liveMeetUploads.add(key)
+        button.disabled = true
+        button.textContent = `Sending ${division.name}…`
+        await uploadLiveMeet(division.ruleSet, file, `LiveMeet_${divisionId}_${Date.now()}.pmx`)
+        window.alert(`${division.name} was sent to LiveMeets.`)
+      } catch (error) {
+        window.alert(`Could not confirm the LiveMeets upload for ${division.name}.\n${error instanceof Error ? error.message : String(error)}\nCheck the website before trying again.`)
+      } finally {
+        liveMeetUploads.delete(key)
+        if (getSelectedMeet()?.state.meet.id === meet.state.meet.id) {
+          document.querySelectorAll<HTMLButtonElement>('[data-send-division-to-livemeets]').forEach(current => {
+            if (Number(current.dataset.sendDivisionToLivemeets) === divisionId) {
+              current.disabled = false
+              current.textContent = LIVE_MEETS_IN_DIVISION_TABS ? 'Send To LiveMeets' : `Send ${division.name} to LiveMeets`
+            }
+          })
+        }
+      }
+    })
+  })
 
   document
     .querySelector<HTMLButtonElement>(
@@ -35088,8 +35249,28 @@ function wireEntryKeyboard(
 }
 
 
+let registrationPointerDown = false
+document.addEventListener('pointerdown', () => { registrationPointerDown = true })
+document.addEventListener('pointerup', () => { registrationPointerDown = false })
+document.addEventListener('pointercancel', () => { registrationPointerDown = false })
+
 function wireEditKeyboard():
   void {
+
+  const row = document.querySelector<HTMLElement>('[data-edit-row]')
+  row?.addEventListener('focusout', event => {
+    if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return
+    const editing = activeEdit
+    // Let the destination's click handler run before replacing the form DOM.
+    window.setTimeout(() => {
+      if (registrationPointerDown || !row.isConnected || activeEdit !== editing || editing === null ||
+          row.contains(document.activeElement)) return
+      const focusedId = document.activeElement?.id
+      if (finishActiveEdit(true, true) && focusedId) {
+        document.getElementById(focusedId)?.focus()
+      }
+    }, 0)
+  })
 
   document
     .querySelector<HTMLElement>(
@@ -35105,8 +35286,23 @@ function wireEditKeyboard():
         ) {
           event.preventDefault()
 
+          if (pendingQuickMeet !== null && activeEdit?.type === 'meet' &&
+              activeEdit.id === pendingQuickMeet.id && !hasActiveEditChanges()) {
+            const pending = pendingQuickMeet
+            const index = localMeets.findIndex(meet => meet.state.meet.id === pending.id)
+            if (index >= 0) localMeets.splice(index, 1)
+            selectedMeetId = pending.previousMeetId
+            selectedDivisionId = pending.previousDivisionId
+            selectedTeamId = pending.previousTeamId
+            selectedLifterId = pending.previousLifterId
+            clearActiveEdit()
+            persistUserMeets()
+            renderApp()
+            return
+          }
+
           finishActiveEdit(
-            true,
+            false,
             true
           )
 
@@ -35492,78 +35688,6 @@ function handleFocusedLifterShortcut(
   const key =
     event.key
       .toLocaleLowerCase()
-
-  if (
-    /^[0-9]$/.test(
-      key
-    )
-  ) {
-    const now =
-      Date.now()
-
-    if (
-      focusedLifterWeightLifterId !==
-        lifterId ||
-      now -
-        focusedLifterWeightLastAt >
-        LIFTER_WEIGHT_DIGIT_MS
-    ) {
-      focusedLifterWeightDigits =
-        ''
-    }
-
-    focusedLifterWeightLifterId =
-      lifterId
-
-    focusedLifterWeightLastAt =
-      now
-
-    focusedLifterWeightDigits +=
-      key
-
-    event.preventDefault()
-    event.stopPropagation()
-
-    if (
-      focusedLifterWeightDigits.length ===
-      3
-    ) {
-      const bodyWeight =
-        Number(
-          focusedLifterWeightDigits
-        )
-
-      focusedLifterWeightDigits =
-        ''
-
-      focusedLifterWeightLifterId =
-        null
-
-      focusedLifterWeightLastAt =
-        0
-
-      if (
-        bodyWeight > 0 &&
-        bodyWeight <= 999
-      ) {
-        setFocusedLifterBodyWeightShortcut(
-          lifterId,
-          bodyWeight
-        )
-      }
-    }
-
-    return true
-  }
-
-  focusedLifterWeightDigits =
-    ''
-
-  focusedLifterWeightLifterId =
-    null
-
-  focusedLifterWeightLastAt =
-    0
 
   switch (
     key
@@ -36411,11 +36535,6 @@ function disableRegistrationShortcuts():
   lastRegistrationShortcutKey =
     null
 
-  focusedLifterWeightDigits =
-    ''
-
-  focusedLifterWeightLifterId =
-    null
 }
 
 
@@ -36436,255 +36555,74 @@ function clampRegistrationSidebarPanelHeight(
 
 
 function wireRegistrationSidebarResizers(): void {
-
-  const sidebar =
-    document.querySelector<HTMLElement>(
-      '.registration-sidebar'
-    )
-
-  const meetPanel =
-    sidebar?.querySelector<HTMLElement>(
-      '.meet-panel'
-    )
-
-  const divisionPanel =
-    sidebar?.querySelector<HTMLElement>(
-      '.division-panel'
-    )
-
-  const teamPanel =
-    sidebar?.querySelector<HTMLElement>(
-      '.team-panel'
-    )
-
-  if (
-    sidebar === null ||
-    sidebar === undefined ||
-    meetPanel === null ||
-    meetPanel === undefined ||
-    divisionPanel === null ||
-    divisionPanel === undefined ||
-    teamPanel === null ||
-    teamPanel === undefined
-  ) {
-    return
+  const layout = document.querySelector<HTMLElement>('.registration-layout')
+  const resizer = layout?.querySelector<HTMLElement>('[data-registration-sidebar-resizer="rows"]')
+  if (!layout || !resizer) return
+  const resize = (height: number) => {
+    registrationMeetPanelHeight = clampRegistrationSidebarPanelHeight(height, 150, Math.max(150, layout.clientHeight - 260))
+    layout.style.setProperty('--registration-top-height', `${registrationMeetPanelHeight}px`)
+    resizer.setAttribute('aria-valuenow', String(Math.round(registrationMeetPanelHeight)))
   }
-
-  sidebar
-    .querySelectorAll<HTMLElement>(
-      '[data-registration-sidebar-resizer]'
-    )
-    .forEach(
-      resizer => {
-
-        resizer.addEventListener('dblclick', event => {
-          event.preventDefault()
-
-          const kind = resizer.dataset.registrationSidebarResizer
-          if (kind !== 'meet-division' && kind !== 'division-team') return
-
-          const panel = kind === 'meet-division' ? meetPanel : divisionPanel
-          const list = panel.querySelector<HTMLElement>('.selector-list')
-          if (list === null) return
-
-          const meetHeight = meetPanel.getBoundingClientRect().height
-          const divisionHeight = divisionPanel.getBoundingClientRect().height
-          const teamHeight = teamPanel.getBoundingClientRect().height
-          const panelHeight = panel.getBoundingClientRect().height
-          const desiredHeight = Math.ceil(
-            panelHeight + Math.max(0, list.scrollHeight - list.clientHeight)
-          )
-
-          registrationMeetPanelHeight = meetHeight
-          registrationDivisionPanelHeight = divisionHeight
-
-          if (kind === 'meet-division') {
-            const availableHeight = meetHeight + divisionHeight + teamHeight
-            registrationMeetPanelHeight = clampRegistrationSidebarPanelHeight(
-              desiredHeight,
-              REGISTRATION_MEET_PANEL_MIN_HEIGHT,
-              availableHeight - REGISTRATION_DIVISION_PANEL_MIN_HEIGHT - REGISTRATION_TEAM_PANEL_MIN_HEIGHT
-            )
-            registrationDivisionPanelHeight = Math.max(
-              REGISTRATION_DIVISION_PANEL_MIN_HEIGHT,
-              Math.min(
-                divisionHeight,
-                availableHeight - registrationMeetPanelHeight - REGISTRATION_TEAM_PANEL_MIN_HEIGHT
-              )
-            )
-          } else {
-            registrationDivisionPanelHeight = clampRegistrationSidebarPanelHeight(
-              desiredHeight,
-              REGISTRATION_DIVISION_PANEL_MIN_HEIGHT,
-              divisionHeight + teamHeight - REGISTRATION_TEAM_PANEL_MIN_HEIGHT
-            )
-          }
-
-          sidebar.style.setProperty(
-            '--registration-meet-panel-height',
-            `${registrationMeetPanelHeight}px`
-          )
-          sidebar.style.setProperty(
-            '--registration-division-panel-height',
-            `${registrationDivisionPanelHeight}px`
-          )
-        })
-
-        resizer.addEventListener(
-          'pointerdown',
-          event => {
-
-            if (
-              event.button !== 0
-            ) {
-              return
-            }
-
-            event.preventDefault()
-
-            const kind =
-              resizer.dataset
-                .registrationSidebarResizer
-
-            if (
-              kind !==
-                'meet-division' &&
-              kind !==
-                'division-team'
-            ) {
-              return
-            }
-
-            const startY =
-              event.clientY
-
-            const meetStart =
-              meetPanel
-                .getBoundingClientRect()
-                .height
-
-            const divisionStart =
-              divisionPanel
-                .getBoundingClientRect()
-                .height
-
-            const teamStart =
-              teamPanel
-                .getBoundingClientRect()
-                .height
-
-            document.body.classList.add(
-              'registration-sidebar-resizing'
-            )
-
-            resizer.classList.add(
-              'active'
-            )
-
-            const onPointerMove =
-              (moveEvent: PointerEvent) => {
-
-                const delta =
-                  moveEvent.clientY -
-                  startY
-
-                if (
-                  kind ===
-                    'meet-division'
-                ) {
-                  const pairHeight =
-                    meetStart +
-                    divisionStart
-
-                  const nextMeetHeight =
-                    clampRegistrationSidebarPanelHeight(
-                      meetStart +
-                        delta,
-                      REGISTRATION_MEET_PANEL_MIN_HEIGHT,
-                      pairHeight -
-                        REGISTRATION_DIVISION_PANEL_MIN_HEIGHT
-                    )
-
-                  const nextDivisionHeight =
-                    pairHeight -
-                    nextMeetHeight
-
-                  registrationMeetPanelHeight =
-                    nextMeetHeight
-
-                  registrationDivisionPanelHeight =
-                    nextDivisionHeight
-                } else {
-                  const nextDivisionHeight =
-                    clampRegistrationSidebarPanelHeight(
-                      divisionStart +
-                        delta,
-                      REGISTRATION_DIVISION_PANEL_MIN_HEIGHT,
-                      divisionStart +
-                        teamStart -
-                        REGISTRATION_TEAM_PANEL_MIN_HEIGHT
-                    )
-
-                  registrationDivisionPanelHeight =
-                    nextDivisionHeight
-                }
-
-                sidebar.style.setProperty(
-                  '--registration-meet-panel-height',
-                  `${registrationMeetPanelHeight}px`
-                )
-
-                sidebar.style.setProperty(
-                  '--registration-division-panel-height',
-                  `${registrationDivisionPanelHeight}px`
-                )
-              }
-
-            const finishResize =
-              () => {
-
-                document.removeEventListener(
-                  'pointermove',
-                  onPointerMove
-                )
-
-                document.removeEventListener(
-                  'pointerup',
-                  finishResize
-                )
-
-                document.removeEventListener(
-                  'pointercancel',
-                  finishResize
-                )
-
-                document.body.classList.remove(
-                  'registration-sidebar-resizing'
-                )
-
-                resizer.classList.remove(
-                  'active'
-                )
-              }
-
-            document.addEventListener(
-              'pointermove',
-              onPointerMove
-            )
-
-            document.addEventListener(
-              'pointerup',
-              finishResize
-            )
-
-            document.addEventListener(
-              'pointercancel',
-              finishResize
-            )
-          }
-        )
-      }
-    )
+  const toggleButton = layout.querySelector<HTMLButtonElement>('#toggleRegistrationSetup')
+  toggleButton?.addEventListener('click', () => {
+    registrationSetupCollapsed = !registrationSetupCollapsed
+    layout.classList.toggle('setup-collapsed', registrationSetupCollapsed)
+    const label = `${registrationSetupCollapsed ? 'Expand' : 'Collapse'} Meets and Divisions`
+    toggleButton.setAttribute('aria-label', label)
+    toggleButton.title = label
+    toggleButton.setAttribute('aria-expanded', String(!registrationSetupCollapsed))
+  })
+  // Keep new inline rows visible when Add is used from a collapsed heading.
+  for (const selector of ['#addMeet', '#addDivision']) {
+    layout.querySelector(selector)?.addEventListener('click', () => {
+      if (registrationSetupCollapsed) toggleButton?.click()
+    }, { capture: true })
+  }
+  resizer.addEventListener('dblclick', () => {
+    const heights = ['.meet-panel', '.division-panel'].map(selector => {
+      const panel = layout.querySelector<HTMLElement>(selector)!
+      const list = panel.querySelector<HTMLElement>('.selector-list')!
+      // scrollHeight is never smaller than the viewport, so measure the rows
+      // themselves to allow autosizing to shrink an oversized panel as well.
+      const listTop = list.getBoundingClientRect().top + list.clientTop
+      const style = getComputedStyle(list)
+      const contentBottom = Math.max(
+        parseFloat(style.paddingTop) || 0,
+        ...Array.from(list.children, row =>
+          row.getBoundingClientRect().bottom - listTop + list.scrollTop
+        ),
+      )
+      const contentHeight = contentBottom + (parseFloat(style.paddingBottom) || 0)
+      return Math.ceil(panel.offsetHeight - list.clientHeight + contentHeight)
+    })
+    resize(Math.max(...heights))
+  })
+  resizer.addEventListener('keydown', event => {
+    if (registrationSetupCollapsed) return
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    event.preventDefault()
+    resize(registrationMeetPanelHeight + (event.key === 'ArrowUp' ? -20 : 20))
+  })
+  resizer.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || registrationSetupCollapsed) return
+    event.preventDefault()
+    resizer.setPointerCapture(event.pointerId)
+    const startY = event.clientY
+    const startHeight = layout.querySelector<HTMLElement>('.meet-panel')!.offsetHeight
+    const move = (next: PointerEvent) => resize(startHeight + next.clientY - startY)
+    const finish = () => {
+      resizer.removeEventListener('pointermove', move)
+      resizer.removeEventListener('pointerup', finish)
+      resizer.removeEventListener('pointercancel', finish)
+      resizer.removeEventListener('lostpointercapture', finish)
+      document.body.classList.remove('registration-sidebar-resizing')
+    }
+    document.body.classList.add('registration-sidebar-resizing')
+    resizer.addEventListener('pointermove', move)
+    resizer.addEventListener('pointerup', finish)
+    resizer.addEventListener('pointercancel', finish)
+    resizer.addEventListener('lostpointercapture', finish)
+  })
 }
 
 
@@ -36710,14 +36648,15 @@ function wireRegistrationSetup(): void {
       openMeetWizard
     )
 
-  document
-    .querySelector<HTMLButtonElement>(
-      '#generatePlatformMeetId'
-    )
-    ?.addEventListener(
-      'click',
-      generateSelectedPlatformMeetId
-    )
+  document.querySelectorAll<HTMLButtonElement>('[data-meet-platform-id]').forEach(button => {
+    button.addEventListener('click', event => {
+      event.stopPropagation()
+      const draftInput = button.hasAttribute('data-meet-id-draft')
+        ? document.querySelector<HTMLInputElement>('#editMeetPlatformId') ?? undefined
+        : undefined
+      openMeetPlatformId(button.dataset.meetPlatformId!, draftInput)
+    })
+  })
 
   wirePlatformMeetIdControls()
 
@@ -37200,6 +37139,7 @@ function renderApp(): void {
       <header class="app-header">
 
         <div class="brand">
+          <img class="brand-icon" src="${import.meta.env.BASE_URL}assets/powerscore-pwa-icon.png" alt="" width="46" height="46">
           <strong>PowerScore</strong>
 
           <span>

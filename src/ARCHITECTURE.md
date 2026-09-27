@@ -148,6 +148,18 @@ selectedTeamId
 
 The Registration UI depends on this hierarchy.
 
+On desktop, Registration places Meets and Divisions across the top, with Teams
+and Lifters below. A shared horizontal divider adjusts the setup area;
+double-click fits the setup rows. A chevron between Meets and Divisions hides
+or restores their data rows while retaining both headings. Narrow screens stack the
+sections. Meet details use one row, with horizontal scrolling when needed,
+without changing the existing action buttons. Region is selected from 1–6.
+
+`Meet.region` is an optional numeric host region, independent of team region.
+Older saved meets may omit it. Registration, Meet Wizard, and Copy Meet retain
+it in the existing version-1 meet payload; LiveMeets exports it as MeetRegion,
+using zero when unset.
+
 ### Selection behavior
 
 Expected Registration selection semantics:

@@ -62,8 +62,14 @@ export function isBestLiftResultMissing(
   lift: CompetitionProgressLift,
   reviewAllMissing: boolean,
 ): boolean {
+  if (lifter.status !== 'active') return false
+
+  const weight = lifter.bestLiftResults?.[lift]
+  if (weight != null && Number.isFinite(weight) && weight % 5 !== 0) {
+    return true
+  }
+
   if (
-    lifter.status !== 'active' ||
     isBestLiftResultComplete(
       lifter,
       lift,
@@ -102,8 +108,14 @@ export function isAttemptResultMissing(
   attemptKey: CompetitionProgressAttemptKey,
   reviewAllMissing: boolean,
 ): boolean {
+  if (lifter.status !== 'active') return false
+
+  const weight = lifter.allAttemptResults?.[lift]?.[attemptKey]?.weight
+  if (weight != null && Number.isFinite(weight) && weight % 5 !== 0) {
+    return true
+  }
+
   if (
-    lifter.status !== 'active' ||
     isAttemptResultComplete(
       lifter,
       lift,

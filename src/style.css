@@ -74,7 +74,7 @@ select {
 
 .brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
 
   white-space: nowrap;
@@ -2528,8 +2528,49 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
   padding-right: 22px;
 }
 
+/* Trial placement; only applies when LiveMeets is inside the division tabs. */
+.competition-division-tab-group {
+  display: flex;
+  align-items: center;
+  min-width: 230px;
+  height: 39px;
+  padding: 0 7px 0 0;
+  gap: 6px;
+}
+.competition-division-select {
+  align-self: stretch;
+  flex: 1;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.competition-tab-livemeets {
+  flex: 0 0 auto;
+  font-size: 11px;
+}
+.competition-division-select:focus-visible {
+  outline: 2px solid #334155;
+  outline-offset: -3px;
+}
+
 .competition-weight-tab {
   min-width: 64px;
+}
+
+/* Keep result warnings visible on both selected and unselected class tabs. */
+.competition-weight-tabs .competition-weight-tab.competition-weight-flagged {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #dc7878;
+}
+.competition-weight-tabs .competition-weight-tab.competition-weight-flagged::after {
+  content: ' ⚠';
+}
+.competition-weight-tabs .competition-weight-tab.competition-weight-flagged.active {
+  box-shadow: inset 0 3px 0 #991b1b;
 }
 
 .competition-division-tab:hover,
@@ -2606,7 +2647,6 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
     repeat(3, minmax(0, 0.78fr))
     minmax(0, 0.68fr)
     minmax(0, 0.68fr)
-    minmax(0, 0.72fr)
     minmax(0, 0.95fr);
 
   min-width: 0;
@@ -2624,7 +2664,6 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
     repeat(3, minmax(0, 0.76fr))
     minmax(0, 0.66fr)
     minmax(0, 0.66fr)
-    minmax(0, 0.7fr)
     minmax(0, 0.92fr);
 
   min-width: 0;
@@ -3078,6 +3117,42 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
 
   background: #eef4fa;
   border-bottom: 1px solid #9fb5cf;
+}
+
+.competition-weight-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  background: #eef4fa;
+  border-bottom: 1px solid #9fb5cf;
+}
+
+.competition-weight-toolbar .competition-weight-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  border-bottom: 0;
+}
+
+.competition-livemeets-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  margin-right: 8px;
+  overflow-x: auto;
+}
+
+.competition-livemeets-button {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .competition-division-toolbar-tabs {
@@ -3580,7 +3655,7 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
 }
 
 
-.competition-division-toolbar-actions .competition-review-active {
+.competition-weight-actions .competition-review-active {
   background: #991b1b;
   border-color: #7f1d1d;
   color: #ffffff;
@@ -5223,10 +5298,6 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
   gap: 6px;
 }
 
-.expeditor-source-panel {
-  min-height: 180px;
-}
-
 .expeditor-choice-box.hidden {
   display: none;
 }
@@ -5347,7 +5418,24 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
 }
 
 .expeditor-half.with-cut-line {
-  border-left: 1px dashed #9ca3af;
+  position: relative;
+}
+
+.expeditor-cut-guide {
+  position: absolute;
+  left: 0;
+  top: 0.08in;
+  bottom: 0.08in;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.expeditor-cut-guide > span {
+  height: 0.08in;
+  flex: 0 0 0.08in;
+  border-left: 0.5pt solid #c4c4c4;
 }
 
 .expeditor-card {
@@ -5773,9 +5861,56 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
   gap: 8px;
 }
 
+.registration-workspace .team-panel .column-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.registration-workspace .team-panel .column-heading > div {
+  white-space: nowrap;
+}
+
+.brand-icon {
+  width: 46px;
+  height: 46px;
+  flex: 0 0 46px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.registration-workspace .team-division-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.registration-workspace .team-panel #addTeam {
+  justify-self: end;
+}
+
 .registration-workspace .column-heading strong,
 .registration-workspace .section-title {
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #173b61;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+/* Trial title treatment; remove this block to restore the blue text titles. */
+.registration-workspace .column-heading strong,
+.registration-workspace .section-title {
+  padding: 3px 6px;
+  border-radius: 3px;
+  background: #475569;
+  color: #fff;
 }
 
 .registration-workspace .item-count {
@@ -5906,25 +6041,21 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
 }
 
 .registration-workspace .registration-toolbar {
-  min-height: 67px;
+  min-height: 43px;
 
   grid-template-columns:
     minmax(190px, 1fr)
     minmax(240px, 1.65fr)
     auto;
 
-  grid-template-areas:
-    "summary selection selection"
-    "platform help actions";
+  grid-template-areas: "summary selection actions";
 
-  grid-template-rows:
-    30px
-    30px;
+  grid-template-rows: 30px;
 
   column-gap: 10px;
   row-gap: 2px;
 
-  padding: 2px 9px;
+  padding: 6px 8px;
 }
 
 .registration-workspace .registration-lifter-summary {
@@ -5938,7 +6069,10 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
 }
 
 .registration-workspace .registration-meet-name {
-  grid-area: selection;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  margin-inline: 190px;
+  min-width: 0;
 
   font-size: 13px;
 }
@@ -6115,4 +6249,329 @@ input:is(#entryBodyWeight, #editLifterBodyWeight, [data-bulk-field="bodyWeight"]
   .registration-workspace .registration-sidebar {
     min-height: 902px;
   }
+}
+
+/* Registration: setup above the roster, with independent column proportions. */
+.registration-workspace .registration-layout {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: minmax(150px, var(--registration-top-height, 240px)) 9px minmax(250px, 1fr);
+  gap: 0 9px;
+}
+
+.registration-workspace .registration-sidebar {
+  display: contents;
+}
+
+.registration-workspace .meet-panel { grid-area: 1 / 1 / 2 / 9; }
+.registration-workspace .division-panel { grid-area: 1 / 9 / 2 / 13; }
+.registration-workspace .team-panel { grid-area: 3 / 1 / 4 / 4; }
+.registration-workspace .registration-panel { grid-area: 3 / 4 / 4 / 13; }
+.registration-workspace .registration-sidebar-resizer { grid-area: 2 / 1 / 3 / 13; touch-action: none; }
+.registration-workspace .registration-sidebar-resizer:focus-visible { outline: 2px solid #2563eb; }
+
+.registration-workspace .meet-selector-button {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) 100px minmax(120px, 1fr) 90px 100px;
+  gap: 5px 12px;
+  padding: 6px 0;
+}
+
+.registration-workspace .meet-row-name {
+  grid-column: auto;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.registration-workspace .meet-row-region { font-size: 12px; }
+.registration-workspace .division-selector-button .selector-button-main,
+.registration-workspace .team-selector-button .team-name {
+  font-weight: 600;
+}
+
+.competition-weight-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 4px 8px;
+}
+.competition-livemeets-actions:empty { display: none; }
+.registration-workspace .meet-row-location { white-space: nowrap; }
+.registration-workspace .meet-entry-fields {
+  grid-template-columns: minmax(150px, 2fr) 125px minmax(100px, 1fr) 75px 115px 100px;
+  gap: 7px 10px;
+  padding: 6px 0;
+}
+
+.registration-workspace .meet-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+  font-size: 11px;
+  text-align: left;
+}
+
+.registration-workspace .meet-field-name { grid-column: auto; }
+.meet-id-entry-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.meet-id-entry-controls input { flex: 1; }
+.meet-id-entry-controls .meet-id-button { flex: 0 0 26px; }
+
+.registration-workspace .meet-field input,
+.registration-workspace .meet-field select { width: 100%; min-width: 0; }
+
+@media (max-width: 1100px) {
+  .registration-workspace .team-panel { grid-column: 1 / 5; }
+  .registration-workspace .registration-panel { grid-column: 5 / 13; }
+}
+
+@media (max-width: 900px) {
+  .registration-workspace .registration-layout {
+    height: auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 9px;
+  }
+  .registration-workspace .meet-panel,
+  .registration-workspace .division-panel,
+  .registration-workspace .team-panel,
+  .registration-workspace .registration-panel { grid-area: auto; }
+  .registration-workspace .registration-sidebar-panel { height: 240px; min-height: 0; }
+  .registration-workspace .registration-sidebar-resizer { grid-area: auto; height: 9px; }
+  .registration-workspace .registration-panel { height: auto; min-height: 450px; }
+}
+
+.registration-workspace .meet-panel .selector-list { overflow-x: auto; }
+.registration-workspace .meet-selector-row { min-width: 800px; }
+.registration-workspace .meet-selector-row:not(.editing-row) {
+  grid-template-columns: minmax(0, 1fr) 26px 26px 26px;
+}
+.meet-id-dialog { max-width: 430px; border: 1px solid #9fb5cf; border-radius: 8px; padding: 20px; }
+.meet-id-dialog::backdrop { background: rgb(0 0 0 / 30%); }
+.meet-id-dialog input { margin-left: 8px; width: 130px; font-family: monospace; }
+.meet-id-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.registration-workspace .meet-entry-row { min-width: 800px; }
+.registration-workspace .registration-layout.setup-collapsed {
+  grid-template-rows: 44px 9px minmax(250px, 1fr);
+}
+.registration-workspace .setup-collapsed .meet-panel .selector-list,
+.registration-workspace .setup-collapsed .division-panel .selector-list { display: none; }
+@media (max-width: 900px) {
+  .registration-workspace .registration-layout.setup-collapsed { grid-template-rows: none; }
+}
+
+.registration-workspace .setup-collapsed .registration-sidebar-resizer { display: none; }
+
+.registration-workspace .setup-collapsed #addMeet,
+.registration-workspace .setup-collapsed #openMeetWizard,
+.registration-workspace .setup-collapsed #addDivision { display: none; }
+
+/* Shared screen controls. Keep printed reports and dense scoring cells independent. */
+@media screen {
+  :root {
+    --ui-heading: #c9d9ec;
+    --ui-heading-text: #243b59;
+    --ui-table-heading: #e9eef4;
+    --ui-border: #9fb5cf;
+    --ui-primary: #334155;
+    --ui-secondary: #e7edf5;
+  }
+
+  .compact-button,
+  .shortcut-help-button {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 3px;
+    font-size: 12px;
+  }
+
+  .shortcut-help-button {
+    background: var(--ui-secondary);
+    border-color: #64748b;
+    color: var(--ui-primary);
+  }
+
+  .shortcut-help-button:hover { background: #d7e1ed; }
+
+  .column-heading,
+  .registration-toolbar,
+  .standings-panel-heading,
+  .tool-panel-heading,
+  .platform-results-pane-header,
+  .competition-progress-title {
+    background: var(--ui-heading);
+    color: var(--ui-heading-text);
+    border-bottom-color: var(--ui-border);
+  }
+
+  .tool-panel-toggle:hover { background: #bed1e7; }
+
+  .registration-header,
+  .bulk-edit-header,
+  .competition-header,
+  .standings-table th,
+  .platform-results-table th,
+  .competition-progress-grid thead th {
+    background: var(--ui-table-heading);
+    color: var(--ui-primary);
+    font-weight: 700;
+  }
+
+  .shortcut-help-dialog,
+  .meet-setup-dialog,
+  .platform-results-dialog,
+  .competition-progress-dialog,
+  .meet-id-dialog {
+    border: 1px solid #64748b;
+    border-radius: 8px;
+    color: #1f2937;
+    box-shadow: 0 16px 48px rgb(15 23 42 / 30%);
+  }
+
+  .shortcut-help-dialog::backdrop,
+  .meet-setup-dialog::backdrop,
+  .platform-results-dialog::backdrop,
+  .competition-progress-dialog::backdrop,
+  .meet-id-dialog::backdrop { background: rgb(15 23 42 / 32%); }
+
+  .shortcut-help-title-row,
+  .meet-setup-dialog-header,
+  .platform-results-dialog-header,
+  .competition-progress-dialog-header,
+  .meet-id-heading {
+    padding: 12px 16px;
+    background: var(--ui-heading);
+    color: var(--ui-heading-text);
+    border-bottom: 1px solid var(--ui-border);
+  }
+
+  .shortcut-help-title-row > strong,
+  .meet-setup-dialog-header strong,
+  .platform-results-dialog-header strong,
+  .competition-progress-dialog-header strong,
+  .meet-id-heading { font-size: 15px; }
+
+  .shortcut-help-grid,
+  .meet-id-body { padding: 16px; }
+  .shortcut-help-note { padding: 0 16px 16px; }
+  .competition-progress-dialog .competition-progress-panel { margin: 16px; }
+
+  .meet-setup-dialog-footer,
+  .platform-results-dialog-actions,
+  .meet-id-actions {
+    padding: 12px 16px;
+    gap: 8px;
+    background: #f8fafc;
+    border-top: 1px solid #d7e0ea;
+    flex-wrap: wrap;
+  }
+
+  .meet-id-dialog { width: min(430px, calc(100vw - 32px)); padding: 0; }
+  .meet-id-heading { margin: 0; }
+  .meet-id-body > p:first-child { margin-top: 0; font-weight: 600; }
+  .meet-id-body > p:last-child { margin-bottom: 0; }
+  .meet-id-body [role="status"]:empty { display: none; }
+  .meet-id-actions { justify-content: flex-end; }
+  .meet-id-dialog input {
+    height: 30px;
+    padding: 4px 8px;
+    border: 1px solid var(--ui-border);
+    border-radius: 3px;
+  }
+
+  .competition-division-tab,
+  .competition-weight-tab,
+  .standings-division-tab {
+    background: #dbe6f2;
+    color: var(--ui-primary);
+    border-color: #aab9c9;
+    border-radius: 4px 4px 0 0;
+    font-size: 12px;
+  }
+  .competition-division-tab:hover,
+  .competition-weight-tab:hover,
+  .standings-division-tab:hover { background: #cddceb; }
+  .competition-division-tab.active,
+  .competition-weight-tab.active,
+  .standings-division-tab.active {
+    background: white;
+    color: #111827;
+    border-color: #64748b;
+    box-shadow: inset 0 3px 0 var(--ui-primary);
+  }
+  .standings-division-tab.active { padding-top: 8px; border-top-width: 1px; }
+
+  .compact-button:focus-visible,
+  .shortcut-help-button:focus-visible,
+  .shortcut-help-close:focus-visible,
+  .meet-setup-dialog-close:focus-visible,
+  .standings-division-tab:focus-visible,
+  .standings-copy-options button:focus-visible {
+    outline: 2px solid var(--ui-primary);
+    outline-offset: 2px;
+  }
+
+  .item-count { padding: 2px 7px; font-size: 11px; }
+  .standings-screen-toolbar { flex-wrap: wrap; }
+  .help-section,
+  .help-reference-card,
+  .tool-panel { border-color: var(--ui-border); }
+  .help-section-heading,
+  .help-reference-card h3 { color: var(--ui-heading-text); }
+  .tool-panel-action {
+    min-height: 30px;
+    background: var(--ui-primary);
+    border-color: #475569;
+    border-radius: 3px;
+  }
+  .tool-panel-toggle:hover .tool-panel-action { background: #1e293b; }
+  .competition-weight-actions .competition-review-active:hover:not(:disabled) {
+    background: #7f1d1d;
+  }
+}
+
+.registration-workspace .registration-layout { position: relative; }
+.registration-workspace .meet-panel { margin-right: 10px; }
+.registration-workspace .division-panel { margin-left: 10px; }
+.registration-workspace .registration-setup-toggle {
+  position: absolute;
+  grid-area: 1 / 1 / 2 / 13;
+  top: 50%;
+  left: calc(66.666667% + 1.5px);
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  padding: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #a7b5c5;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+}
+.registration-workspace .registration-setup-toggle:hover { background: #dce6f1; }
+.registration-workspace .registration-setup-toggle:focus-visible { outline: 2px solid #2563eb; outline-offset: 1px; }
+.registration-workspace .setup-collapsed .registration-setup-toggle svg { transform: rotate(180deg); }
+@media (max-width: 900px) {
+  .registration-workspace .meet-panel,
+  .registration-workspace .division-panel { margin: 0; }
+  .registration-workspace .registration-setup-toggle {
+    position: static;
+    grid-area: auto;
+    transform: none;
+    justify-self: center;
+  }
+  .registration-workspace .setup-collapsed .meet-panel,
+  .registration-workspace .setup-collapsed .division-panel { height: 44px; }
 }
