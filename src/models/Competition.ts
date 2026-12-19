@@ -15,6 +15,10 @@ export interface Attempt {
 weight: number | null
 status: AttemptStatus
 source?: ResultSource
+/** Clerk submission time when supplied; milliseconds since the Unix epoch. */
+submittedAt?: number
+/** Local entry time used when clerk submission time is unavailable. */
+enteredAt?: number
 }
 
 export interface EventAttempts {

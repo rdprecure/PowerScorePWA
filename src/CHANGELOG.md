@@ -8,6 +8,22 @@ This is a curated product/development changelog, not a replacement for Git histo
 
 ### Added
 
+- Platform Results Manager offers read-only grid previews for available and processed result files, including results, statuses, and registered lifter names.
+
+- NMAA division teams support multiple point deductions with reasons in Registration. Team Standings and Summary show earned points, deductions, and final points, including negative totals and existing NMAA tie-breakers. Deductions persist in meet files; NMAA results exports include adjusted team totals.
+
+- Importing a meet with an existing name creates a separate numbered copy (copy 1, copy 2, etc.) without replacing the existing meet.
+
+- Registration Meets header now includes Import before Add, using the existing meet backup/export import workflow.
+- Each meet row includes a Backup / Export icon between MeetID and Edit to save a complete portable backup of that meet.
+
+- Click an All Attempts Competition round heading to activate it, highlight the round, and sort lifters by attempt weight and submission/entry time. Click again to restore normal sorting. The selection is saved per division; unknown legacy ties retain their existing order.
+
+- Registration Divisions header exports the selected division as a website-importable `.psm` attachment for the regional director. Export blocks incomplete or non-five-pound results and checks THSPA/THSWPA name-based gender detection.
+
+- Competition Report wall chart with current places, partial lift totals, and BO/SC/DQ lifters at the bottom, printed by weight class.
+- Independent Top Places / All Places toggles for Individual Standings, Best Lifters, Best Lifts, and Summary, including print and copy output.
+
 - Competition displays one working Send to LiveMeets button per THSPA/THSWPA division to the right of the weight-class tabs; NMAA buttons are hidden. Each upload sends only that division's current lifters and teams, including legacy scoring statistics, to its association website. Uploads require an explicit server success response and never retry automatically.
 - Add Lifter now works with All Teams selected. New lifter rows include a team-name autocomplete selector limited to teams in the current division, with distinct B Team labels.
 - Association-specific team-name autocomplete in Registration and Meet Wizard. Team lists refresh once per app load and persist locally for offline reuse.
@@ -19,6 +35,21 @@ This is a curated product/development changelog, not a replacement for Git histo
 - New-record visibility behavior so newly-added Meet, Division, Team, and Lifter rows are brought into view.
 
 ### Changed
+
+- Platform result previews default to ascending lifter number and support ascending/descending sorting from the Lifter # and Registered Lifter headings.
+
+- Platform result previews omit the Round column and label best-lift weights Best Lift; all-attempt files retain the Attempt heading.
+
+- Platform result previews use narrower, centered columns except for the left-aligned lifter name, and label the status column Lifter Status.
+
+- Platform result previews combine weight and result into an Attempt cell with green (good), red (bad), or white (unspecified) backgrounds.
+
+- Registration lists meets alphabetically by name, ignoring capitalization and sorting numbered copies naturally.
+
+- Removed the duplicate Meet Backup / Transfer panel from Tools. Complete-meet backup/export and import are available in Registration.
+
+- Individual Standings includes best squat, bench, and deadlift before Total in screen, print, and copy output.
+- Tools section headings retain their expand/collapse interaction without the extra Expand/Collapse labels.
 
 - Unified screen button sizes, section and dialog headers, table header colors, tab states, and focus indicators. MeetID uses the shared dialog and button styling; printed report styles remain independent.
 - Restored the active Missing Results review button styling in its weight-class toolbar position.

@@ -126,14 +126,15 @@ export interface TeamStandingCandidate {
   
   export function rankTeamStandings(
     teams: TeamStandingCandidate[],
-    rules: TeamStandingRules
+    rules: TeamStandingRules,
+    includeNonPositive = false,
   ): TeamStandingResult[] {
   
     const eligible =
       teams
         .filter(
           team =>
-            team.totalPoints > 0
+            includeNonPositive || team.totalPoints > 0
         )
         .sort(
           (a, b) =>
@@ -216,7 +217,7 @@ export interface TeamStandingCandidate {
       teams
         .filter(
           team =>
-            team.totalPoints <= 0
+            !includeNonPositive && team.totalPoints <= 0
         )
         .map(
           team => ({

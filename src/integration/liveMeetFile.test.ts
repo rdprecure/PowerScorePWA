@@ -1,7 +1,57 @@
 import { describe, expect, it } from 'vitest'
 import type { Lifter } from '../models/Lifter'
 import type { MeetState } from '../models/MeetState'
-import { buildLiveMeetFile } from './liveMeetFile'
+import { buildLiveMeetFile, buildRegionalDirectorFile } from './liveMeetFile'
+
+describe('regional director website export', () => {
+  const complete = () => fixture([lifter(1, { bestLiftResults: { squat: 200, bench: 150, deadlift: 250 } })])
+  it('matches website field positions and omits other divisions', () => {
+    const meet = complete()
+    meet.state.meet.region = 3
+    const before = JSON.stringify(meet)
+    const rows = buildRegionalDirectorFile(meet, 1).trimEnd().split('\r\n').map(line => line.split('\t'))
+    expect(rows.map(row => [row[0], row.length])).toEqual([
+      ['PSM 6', 1], ['web data begin', 1], ['Meet', 51], ['Division', 5], ['Team', 42], ['Lifter', 28], ['web data end', 1],
+    ])
+    expect(rows[2].slice(1, 5)).toEqual(['9/23/2026', 'Invitational', 'Gym', '3'])
+    expect(rows[3][4]).toBe('Boys')
+    expect(rows[4].slice(5, 9)).toEqual(['School', '1', '4A', 'False'])
+    expect(rows[5].slice(5, 11)).toEqual(['School', '1', '4A', 'Last', 'First1', '110'])
+    expect(rows[5].slice(18, 23)).toEqual(['200', '150', '250', '600', '1'])
+    expect(JSON.stringify(meet)).toBe(before)
+  })
+  it('blocks incomplete and non-five-pound results, but exempts scratched lifters', () => {
+    expect(() => buildRegionalDirectorFile(fixture(), 1)).toThrow('Review results')
+    const meet = complete()
+    meet.state.lifters[0].bestLiftResults!.squat = 201
+    expect(() => buildRegionalDirectorFile(meet, 1)).toThrow('Review results')
+    meet.state.lifters[0].status = 'scratched'
+    expect(() => buildRegionalDirectorFile(meet, 1)).not.toThrow()
+  })
+  it('exports negative NMAA final points and keeps division deductions isolated', () => {
+    const base = complete()
+    base.state.divisions[0].ruleSet = 'NMAA_BOYS'
+    const meet = { ...base, divisionTeams: [
+      { divisionId: 1, teamId: 1, deductions: [{ points: 10, reason: 'Conduct' }] },
+      { divisionId: 2, teamId: 1, deductions: [{ points: 100, reason: 'Other division' }] },
+    ] }
+    const before = JSON.stringify(meet)
+    const rows = buildRegionalDirectorFile(meet, 1).trimEnd().split('\r\n').map(line => line.split('\t'))
+    const team = rows.find(row => row[0] === 'Team')!
+    expect(team[9]).toBe('1')
+    expect(team[11]).toBe('7 earned - 10 deductions = -3 points')
+    expect(team[25]).toBe('-3')
+    expect(rows.find(row => row[0] === 'Lifter')![21]).toBe('600')
+    expect(JSON.stringify(meet)).toBe(before)
+  })
+  it('supports NMAA and prevents website gender misclassification for THSWPA', () => {
+    const meet = complete()
+    meet.state.divisions[0].ruleSet = 'NMAA_BOYS'
+    expect(buildRegionalDirectorFile(meet, 1)).toContain('web data begin')
+    meet.state.divisions[0].ruleSet = 'THSWPA'
+    expect(() => buildRegionalDirectorFile(meet, 1)).toThrow('gender')
+  })
+})
 
 function lifter(id: number, changes: Partial<Lifter> = {}): Lifter {
   return { id, lifterNumber: id, divisionId: 1, teamId: 1, firstName: `First${id}`, lastName: 'Last', bodyWeight: 110,

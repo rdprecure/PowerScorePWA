@@ -1,4 +1,6 @@
+import { getTeamDeductionTotal, supportsTeamDeductions, type DivisionTeamDeductions } from '../domain/teamDeductions'
 import type { MeetState } from '../models/MeetState'
+import { getResultsPublicationIssues } from '../domain/resultsPublication'
 import { getDivisionRules } from '../rules/divisionRules'
 import { getBestLift } from '../scoring/bestLift'
 import { getBestLifterGroup } from '../scoring/bestLifterGroup'
@@ -9,12 +11,38 @@ import { getLiveMeetCompFlag, getLiveMeetDestination, LIVE_MEETS_PCID } from './
 
 /** Creates a complete, immutable-in-flight snapshot of one legacy LiveMeets division. */
 export function buildLiveMeetFile(
-  meet: { state: MeetState; divisionTeams: { divisionId: number; teamId: number }[] },
+  meet: { state: MeetState; divisionTeams: DivisionTeamDeductions[] },
   divisionId: number,
+): string {
+  return buildDivisionFile(meet, divisionId, false)
+}
+
+/** Website-importable results attachment, containing only the selected division. */
+export function buildRegionalDirectorFile(
+  meet: { state: MeetState; divisionTeams: DivisionTeamDeductions[] },
+  divisionId: number,
+): string {
+  if (getResultsPublicationIssues(meet.state.lifters, divisionId, meet.state.meet.resultEntryMode).length) {
+    throw new Error('Review results: complete missing entries and use 5-pound increments before exporting.')
+  }
+  return buildDivisionFile(meet, divisionId, true)
+}
+
+function buildDivisionFile(
+  meet: { state: MeetState; divisionTeams: DivisionTeamDeductions[] },
+  divisionId: number,
+  regional: boolean,
 ): string {
   const { state } = meet
   const division = state.divisions.find(item => item.id === divisionId)
-  if (!division || !getLiveMeetDestination(division.ruleSet)) throw new Error('Choose a THSPA or THSWPA division for LiveMeets.')
+  if (!division || (!regional && !getLiveMeetDestination(division.ruleSet))) throw new Error(regional ? 'Choose a division before exporting.' : 'Choose a THSPA or THSWPA division for LiveMeets.')
+  if (regional && !state.lifters.some(lifter => lifter.divisionId === divisionId)) throw new Error('Add lifters to this division before exporting.')
+  if (regional && (division.ruleSet === 'THSPA' || division.ruleSet === 'THSWPA')) {
+    const inferredGirls = /girl|women|thswpa/i.test(`${division.name} ${state.meet.name}`)
+    if (inferredGirls !== (division.ruleSet === 'THSWPA')) {
+      throw new Error('The website determines gender from the meet and division names. Girls divisions must include Girls or THSWPA in the name; boys meet and division names must not contain Girls, Women, or THSWPA.')
+    }
+  }
   const rules = getDivisionRules(division)
   const date = state.meet.date
   const parsed = new Date(`${date}T00:00:00Z`)
@@ -66,12 +94,17 @@ export function buildLiveMeetFile(
     }
     return { team, counts, classes, points, coefficientTotal, totalPoints: points.reduce((sum, point) => sum + point, 0), average: points.length ? Number((coefficientTotal / points.length).toFixed(6)) : 0 }
   })
-  const standings = new Map(rankTeamStandings(teams.map(row => ({ id: row.team.id, totalPoints: row.totalPoints, placeCounts: row.counts, allOtherPlaceCount: 0, averageCoefficientTotal: row.average })), rules.teamStandings).map(row => [row.id, row]))
+  const hasDeductions = supportsTeamDeductions(division.ruleSet) && teams.some(row => getTeamDeductionTotal(meet.divisionTeams, divisionId, row.team.id) > 0)
+  const earnedPoints = new Map(teams.map(row => [row.team.id, row.totalPoints]))
+  if (hasDeductions) {
+    for (const row of teams) row.totalPoints -= getTeamDeductionTotal(meet.divisionTeams, divisionId, row.team.id)
+  }
+  const standings = new Map(rankTeamStandings(teams.filter(row => !hasDeductions || earnedPoints.get(row.team.id)! > 0 || getTeamDeductionTotal(meet.divisionTeams, divisionId, row.team.id) > 0).map(row => ({ id: row.team.id, totalPoints: row.totalPoints, placeCounts: row.counts, allOtherPlaceCount: 0, averageCoefficientTotal: row.average })), rules.teamStandings, hasDeductions).map(row => [row.id, row]))
   const records: unknown[][] = [['Version', 'PML 6'], ['PCID', LIVE_MEETS_PCID], ['Meet', ...prefix], ['Division', ...divisionPrefix]]
   for (const row of teams) {
-    const standing = standings.get(row.team.id)!
+    const standing = standings.get(row.team.id) ?? { place: null, tied: false }
     records.push(['Team', ...divisionPrefix, row.team.name, row.team.region ?? '', row.team.classification ?? '', row.team.isBTeam ?? false,
-      standing.place ?? 0, standing.tied, row.points.length ? `${row.points.join('+')}=${row.totalPoints} points` : '0 points',
+      standing.place ?? 0, standing.tied, hasDeductions ? `${earnedPoints.get(row.team.id)} earned - ${getTeamDeductionTotal(meet.divisionTeams, divisionId, row.team.id)} deductions = ${row.totalPoints} points` : row.points.length ? `${row.points.join('+')}=${row.totalPoints} points` : '0 points',
       ...row.counts, 0, row.coefficientTotal, row.average, row.totalPoints, row.points.length, ...row.classes])
   }
   for (const row of lifters) {
@@ -81,7 +114,23 @@ export function buildLiveMeetFile(
       lifter.isExtraLifter || (row.team?.isBTeam ?? false), lifter.isGuest, lifter.equipmentType === 'unequipped',
       ...row.lifts, row.total, placements.get(lifter.id) ?? 0, ...row.lifts.map(weight => weight * coefficient), row.total * coefficient, getLiveMeetCompFlag(row.status, row.failed)])
   }
-  return records.map(record => record.map(value => {
+  const outputRecords = regional ? [
+    ['PSM 6'], ['web data begin'],
+    ['Meet', ...prefix, ...Array<string>(46).fill('')],
+    ...records.slice(3).map((record, index) => {
+      // Website records omit the host region outside the Meet record.
+      const result = [...record.slice(0, 4), ...record.slice(5)]
+      if (record[0] === 'Lifter') {
+        const team = lifters[index - teams.length - 1].team
+        // Website lifters have team region/division instead of lifter number.
+        result.splice(8, 1)
+        result.splice(6, 0, team?.region ?? '', team?.classification ?? '')
+      }
+      return result
+    }),
+    ['web data end'],
+  ] : records
+  return outputRecords.map(record => record.map(value => {
     if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('LiveMeets cannot publish invalid numeric values.')
     const text = typeof value === 'boolean' ? value ? 'True' : 'False' : String(value)
     if (/[\t\r\n\0]/.test(text)) throw new Error('Remove tabs or line breaks from meet, division, team, and lifter fields before publishing.')

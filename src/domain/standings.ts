@@ -28,6 +28,8 @@ export interface IndividualStanding {
 }
 
 export interface TeamStanding {
+  earnedPoints?: number
+  deductionPoints?: number
   teamId: number
   firsts: number
   seconds: number

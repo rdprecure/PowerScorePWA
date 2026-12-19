@@ -104,7 +104,7 @@ The wizard should remain optional and should not replace the normal Registration
 ## 7. Tools organization
 
 - ✅ expandable/collapsible Tools page
-- ✅ Meet Backup / Transfer
+- ✅ Meet Backup / Transfer available in Registration
 - ✅ Runner Sheets
 - ✅ Expeditor Cards
 - ✅ tool-specific Division selectors hidden until the tool is expanded

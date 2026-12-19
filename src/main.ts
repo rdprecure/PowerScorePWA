@@ -1,6 +1,12 @@
 import './style.css'
+import { showPlatformResultsPreview } from './ui/platformResultsPreview'
+import { applyTeamDeductions, getTeamDeductionTotal, supportsTeamDeductions, validateTeamDeductions, type TeamDeduction } from './domain/teamDeductions'
+import { showTeamDeductionsDialog } from './ui/teamDeductionsDialog'
+import { prepareImportedMeetState } from './domain/meetImport'
 import { getLiveMeetDestination, uploadLiveMeet } from './integration/liveMeets'
-import { buildLiveMeetFile } from './integration/liveMeetFile'
+import { buildLiveMeetFile, buildRegionalDirectorFile } from './integration/liveMeetFile'
+import { getResultsPublicationIssues } from './domain/resultsPublication'
+import { compareActiveRound, parseActiveRound, recordAttemptEntry } from './domain/activeRound'
 
 // Set false to restore LiveMeets buttons beside the weight-class tabs.
 const LIVE_MEETS_IN_DIVISION_TABS = true
@@ -125,6 +131,7 @@ const TEST_ALL_ATTEMPTS_MEET_ID =
 
 
 interface DivisionTeam {
+  deductions?: TeamDeduction[]
   divisionId: number
   teamId: number
 }
@@ -133,6 +140,7 @@ interface DivisionTeam {
 interface LocalMeet {
   state: MeetState
   divisionTeams: DivisionTeam[]
+  activeRounds?: Record<number, string>
 }
 
 
@@ -352,7 +360,6 @@ interface RunnerSheetPageData {
 
 
 type ToolPanelId =
-  | 'meet-file'
   | 'runner-sheets'
   | 'expeditor'
 
@@ -10755,6 +10762,29 @@ function renderShortcutHelpDialog():
 }
 
 
+type ReportPlaces = 'individual' | 'bestLifters' | 'bestLifts' | 'summary'
+const reportAllPlaces: Record<ReportPlaces, boolean> = {
+  individual: false, bestLifters: false, bestLifts: false, summary: false,
+}
+function renderReportPlacesToggle(report: ReportPlaces): string {
+  return `<button type="button" class="compact-button secondary-button" data-report-places="${report}"
+    aria-pressed="${reportAllPlaces[report]}" title="Switch between top places and all places">${reportAllPlaces[report] ? 'Show Top Places' : 'Show All Places'}</button>`
+}
+function wireReportPlacesToggle(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-report-places]').forEach(button => {
+    button.addEventListener('click', () => {
+      const report = button.dataset.reportPlaces as ReportPlaces
+      reportAllPlaces[report] = !reportAllPlaces[report]
+      renderApp()
+    })
+  })
+}
+function getStandingLiftValues(meet: LocalMeet, row: IndividualStanding): string[] {
+  const lifter = meet.state.lifters.find(item => item.id === row.lifterId)
+  return (['squat', 'bench', 'deadlift'] as const).map(lift =>
+    lifter ? formatCompetitionDisplayWeight(getCompetitionBestLiftValue(meet, lifter, lift)) : '\u2014')
+}
+
 function getStandingsTeamName(
   meet: LocalMeet,
   teamId: number | null,
@@ -10806,7 +10836,7 @@ function getStandingsData(
   return {
     division,
     individual,
-    teams: calculateTeamStandings(individual),
+    teams: applyTeamDeductions(calculateTeamStandings(individual), meet.divisionTeams, division.id, division.ruleSet),
   }
 }
 
@@ -10833,7 +10863,7 @@ function getSortedIndividualStandings(
   meet: LocalMeet,
   rows: readonly IndividualStanding[],
 ): IndividualStanding[] {
-  return [...rows].sort((a, b) => {
+  return rows.filter(row => reportAllPlaces.individual || row.place <= 5).sort((a, b) => {
     let result = 0
 
     switch (individualStandingsSortColumn) {
@@ -10890,6 +10920,13 @@ function getSortedIndividualStandings(
   })
 }
 
+
+function renderTeamDeductionHeaders(): string {
+  return supportsTeamDeductions(getSelectedDivision()?.ruleSet) ? '<th>Earned Pts.</th><th>Deductions</th>' : ''
+}
+function renderTeamDeductionCells(row: TeamStanding): string {
+  return row.earnedPoints !== undefined ? `<td class="numeric">${row.earnedPoints}</td><td class="numeric">${row.deductionPoints ?? 0}</td>` : ''
+}
 
 function getSortedTeamStandings(
   meet: LocalMeet,
@@ -11013,7 +11050,7 @@ function renderStandings(): string {
     <main class="standings-page">
 
       <div class="standings-screen-toolbar no-print">
-        <div>
+        <div class="report-toolbar-actions">
           <div class="standings-print-menu">
             <button
               id="printStandingsMenu"
@@ -11119,6 +11156,7 @@ function renderStandings(): string {
           >
             Reset Sort
           </button>
+          ${renderReportPlacesToggle('individual')}
         </div>
 
         <div class="standings-toolbar-note">
@@ -11138,7 +11176,7 @@ function renderStandings(): string {
         <section class="standings-panel individual-standings-panel">
           <div class="standings-panel-heading">
             <h2>Individual Standings</h2>
-            <span>${individual.length} completed lifters</span>
+            <span>${sortedIndividual.length} of ${individual.length} completed lifters</span>
           </div>
 
           <div class="standings-table-scroll">
@@ -11151,13 +11189,13 @@ function renderStandings(): string {
                   ${renderIndividualStandingsSortHeader('Lifter', 'lifter')}
                   ${renderIndividualStandingsSortHeader('Team', 'team')}
                   ${renderIndividualStandingsSortHeader('BWT', 'bodyWeight')}
-                  ${renderIndividualStandingsSortHeader('Total', 'total')}
+                  <th>Best Squat</th><th>Best Bench</th><th>Best Deadlift</th>${renderIndividualStandingsSortHeader('Total', 'total')}
                 </tr>
               </thead>
               <tbody>
                 ${
                   sortedIndividual.length === 0
-                    ? '<tr><td colspan="7" class="standings-empty-row">No completed lifters yet.</td></tr>'
+                    ? '<tr><td colspan="10" class="standings-empty-row">No completed lifters yet.</td></tr>'
                     : sortedIndividual.map(
                         row => `
                           <tr>
@@ -11169,7 +11207,7 @@ function renderStandings(): string {
                             </td>
                             <td>${escapeHtml(getStandingsTeamName(meet, row.teamId))}</td>
                             <td class="numeric">${row.bodyWeight.toFixed(1)}</td>
-                            <td class="numeric standings-total">${row.total}</td>
+                            ${getStandingLiftValues(meet, row).map(value => `<td class="numeric">${value}</td>`).join('')}<td class="numeric standings-total">${row.total}</td>
                           </tr>
                         `
                       ).join('')
@@ -11196,13 +11234,14 @@ function renderStandings(): string {
                   ${renderTeamStandingsSortHeader('3rd x3', 'thirds')}
                   ${renderTeamStandingsSortHeader('4th x2', 'fourths')}
                   ${renderTeamStandingsSortHeader('5th x1', 'fifths')}
-                  ${renderTeamStandingsSortHeader('Total Pts.', 'totalPoints')}
+                  ${renderTeamDeductionHeaders()}
+                  ${renderTeamStandingsSortHeader(supportsTeamDeductions(division.ruleSet) ? 'Final Pts.' : 'Total Pts.', 'totalPoints')}
                 </tr>
               </thead>
               <tbody>
                 ${
                   sortedTeams.length === 0
-                    ? '<tr><td colspan="8" class="standings-empty-row">No team points have been scored yet.</td></tr>'
+                    ? '<tr><td colspan="10" class="standings-empty-row">No team points have been scored yet.</td></tr>'
                     : sortedTeams.map(
                         row => `
                           <tr>
@@ -11213,7 +11252,7 @@ function renderStandings(): string {
                             <td class="numeric">${row.thirds}</td>
                             <td class="numeric">${row.fourths}</td>
                             <td class="numeric">${row.fifths}</td>
-                            <td class="numeric standings-total">${row.totalPoints}</td>
+                            ${renderTeamDeductionCells(row)}<td class="numeric standings-total">${row.totalPoints}</td>
                           </tr>
                         `
                       ).join('')
@@ -11274,6 +11313,7 @@ function getStandingsSpreadsheetText(
         'Lifter',
         'Team',
         'BWT',
+        'Best Squat', 'Best Bench', 'Best Deadlift',
         'Total',
       ].join('\t')
     )
@@ -11299,6 +11339,7 @@ function getStandingsSpreadsheetText(
             row.bodyWeight.toFixed(
               1
             ),
+            ...getStandingLiftValues(meet, row),
             row.total,
           ].join('\t')
         )
@@ -11323,7 +11364,7 @@ function getStandingsSpreadsheetText(
         '3rd x3',
         '4th x2',
         '5th x1',
-        'Total Pts.',
+        ...(supportsTeamDeductions(division.ruleSet) ? ['Earned Pts.', 'Deductions', 'Final Pts.'] : ['Total Pts.']),
       ].join('\t')
     )
 
@@ -11344,6 +11385,7 @@ function getStandingsSpreadsheetText(
             row.thirds,
             row.fourths,
             row.fifths,
+            ...(row.earnedPoints !== undefined ? [row.earnedPoints, row.deductionPoints ?? 0] : []),
             row.totalPoints,
           ].join('\t')
         )
@@ -11402,7 +11444,7 @@ function getStandingsFormattedHtml(
             )}</td>
             <td style="${td}">${escapeHtml(getStandingsTeamName(meet, row.teamId))}</td>
             <td style="${td}text-align:right">${row.bodyWeight.toFixed(1)}</td>
-            <td style="${td}text-align:right;font-weight:700">${row.total}</td>
+            ${getStandingLiftValues(meet, row).map(value => `<td style=\"${td}text-align:right\">${value}</td>`).join('')}<td style="${td}text-align:right;font-weight:700">${row.total}</td>
           </tr>
         `
       )
@@ -11423,7 +11465,7 @@ function getStandingsFormattedHtml(
             <td style="${td}text-align:center">${row.thirds}</td>
             <td style="${td}text-align:center">${row.fourths}</td>
             <td style="${td}text-align:center">${row.fifths}</td>
-            <td style="${td}text-align:right;font-weight:700">${row.totalPoints}</td>
+            ${renderTeamDeductionCells(row)}<td style="${td}text-align:right;font-weight:700">${row.totalPoints}</td>
           </tr>
         `
       )
@@ -11440,7 +11482,7 @@ function getStandingsFormattedHtml(
             <th style="${th}">Wt. Class</th><th style="${th}">Place</th>
             <th style="${th}">Lifter #</th><th style="${th}">Lifter</th>
             <th style="${th}">Team</th><th style="${th}">BWT</th>
-            <th style="${th}">Total</th>
+            <th style="${th}">Best Squat</th><th style="${th}">Best Bench</th><th style="${th}">Best Deadlift</th><th style="${th}">Total</th>
           </tr></thead>
           <tbody>${individualRows}</tbody>
         </table>
@@ -11457,7 +11499,7 @@ function getStandingsFormattedHtml(
             <th style="${th}">Place</th><th style="${th}">Team</th>
             <th style="${th}">1st x7</th><th style="${th}">2nd x5</th>
             <th style="${th}">3rd x3</th><th style="${th}">4th x2</th>
-            <th style="${th}">5th x1</th><th style="${th}">Total Pts.</th>
+            <th style="${th}">5th x1</th>${renderTeamDeductionHeaders()}<th>${supportsTeamDeductions(division.ruleSet) ? 'Final Pts.' : 'Total Pts.'}</th>
           </tr></thead>
           <tbody>${teamRows}</tbody>
         </table>
@@ -11530,7 +11572,7 @@ function getStandingsWordHtml(
             )}</td>
               <td style="${td}width:120px;">${escapeHtml(getStandingsTeamName(meet, row.teamId))}</td>
               <td style="${td}width:56px;text-align:right;">${row.bodyWeight.toFixed(1)}</td>
-              <td style="${td}width:65px;text-align:right;font-weight:700;">${row.total}</td>
+              ${getStandingLiftValues(meet, row).map(value => `<td style=\"${td}text-align:right\">${value}</td>`).join('')}<td style="${td}width:65px;text-align:right;font-weight:700;">${row.total}</td>
             </tr>
           `
         )
@@ -11540,7 +11582,7 @@ function getStandingsWordHtml(
       <div style="font-family:Arial,sans-serif;font-size:13px;font-weight:700;margin:0 0 5px;">
         Individual Standings
       </div>
-      <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:620px;table-layout:fixed;margin-bottom:14px;">
+      <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;table-layout:auto;margin-bottom:14px;">
         <tr>
           <th style="${th}width:58px;">Wt. Class</th>
           <th style="${th}width:38px;">Place</th>
@@ -11548,7 +11590,7 @@ function getStandingsWordHtml(
           <th style="${th}width:175px;">Lifter</th>
           <th style="${th}width:120px;">Team</th>
           <th style="${th}width:56px;">BWT</th>
-          <th style="${th}width:65px;">Total</th>
+          <th style="${th}">Best Squat</th><th style="${th}">Best Bench</th><th style="${th}">Best Deadlift</th><th style="${th}width:65px;">Total</th>
         </tr>
         ${rows}
       </table>
@@ -11576,7 +11618,7 @@ function getStandingsWordHtml(
               <td style="${td}width:48px;text-align:center;">${row.thirds}</td>
               <td style="${td}width:48px;text-align:center;">${row.fourths}</td>
               <td style="${td}width:48px;text-align:center;">${row.fifths}</td>
-              <td style="${td}width:72px;text-align:right;font-weight:700;">${row.totalPoints}</td>
+              ${renderTeamDeductionCells(row)}<td style="${td}width:72px;text-align:right;font-weight:700;">${row.totalPoints}</td>
             </tr>
           `
         )
@@ -11586,7 +11628,7 @@ function getStandingsWordHtml(
       <div style="font-family:Arial,sans-serif;font-size:13px;font-weight:700;margin:0 0 5px;">
         Team Standings
       </div>
-      <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:620px;table-layout:fixed;">
+      <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;table-layout:auto;">
         <tr>
           <th style="${th}width:38px;">Place</th>
           <th style="${th}width:185px;">Team</th>
@@ -11595,7 +11637,7 @@ function getStandingsWordHtml(
           <th style="${th}width:48px;">3rd x3</th>
           <th style="${th}width:48px;">4th x2</th>
           <th style="${th}width:48px;">5th x1</th>
-          <th style="${th}width:72px;">Total Pts.</th>
+          ${renderTeamDeductionHeaders()}<th>${supportsTeamDeductions(division.ruleSet) ? 'Final Pts.' : 'Total Pts.'}</th>
         </tr>
         ${rows}
       </table>
@@ -11772,6 +11814,8 @@ async function copyStandingsFormatted(
 
 
 function wireStandings(): void {
+  wireReportPlacesToggle()
+
   document
     .querySelectorAll<HTMLButtonElement>('[data-standings-division]')
     .forEach(button => {
@@ -12204,6 +12248,7 @@ function getBestLifterWeightGroups(
 function getBestLifterReportRows(
   meet: LocalMeet,
   division: Division,
+  showAll = reportAllPlaces.bestLifters,
 ): BestLifterReportRow[] {
 
   const groups =
@@ -12369,7 +12414,7 @@ function getBestLifterReportRows(
         )
         .slice(
           0,
-          3
+          showAll ? undefined : 3
         )
         .forEach(
           (
@@ -12667,7 +12712,7 @@ function renderBestLifters():
     <main class="best-lifters-page">
 
       <div class="standings-screen-toolbar no-print">
-        <div>
+        <div class="report-toolbar-actions">
           <button
             id="printBestLifters"
             type="button"
@@ -12721,6 +12766,7 @@ function renderBestLifters():
           >
             Reset Sort
           </button>
+          ${renderReportPlacesToggle('bestLifters')}
         </div>
 
         <div class="standings-toolbar-note">
@@ -12742,7 +12788,7 @@ function renderBestLifters():
       <section class="standings-panel best-lifters-panel">
         <div class="standings-panel-heading">
           <h2>Best Lifters</h2>
-          <span>Top 3 in each weight group</span>
+          <span>${reportAllPlaces.bestLifters ? 'All places' : 'Top 3'} in each weight group</span>
         </div>
 
         <div class="standings-table-scroll">
@@ -13178,6 +13224,8 @@ async function copyBestLiftersFormatted():
 
 function wireBestLifters():
   void {
+  wireReportPlacesToggle()
+
 
   document
     .querySelectorAll<HTMLButtonElement>(
@@ -13448,6 +13496,7 @@ interface BestLiftReportRow {
 function getBestLiftReportRows(
   meet: LocalMeet,
   division: Division,
+  showAll = reportAllPlaces.bestLifts,
 ): BestLiftReportRow[] {
 
   const groups =
@@ -13600,7 +13649,7 @@ function getBestLiftReportRows(
               )
               .slice(
                 0,
-                3
+                showAll ? undefined : 3
               )
 
           groupRows.forEach(
@@ -13856,7 +13905,7 @@ function renderBestLifts():
     <main class="best-lifts-page">
 
       <div class="standings-screen-toolbar no-print">
-        <div>
+        <div class="report-toolbar-actions">
           <button
             id="printBestLifts"
             type="button"
@@ -13909,6 +13958,7 @@ function renderBestLifts():
           >
             Reset Sort
           </button>
+          ${renderReportPlacesToggle('bestLifts')}
         </div>
 
         <div class="standings-toolbar-note">
@@ -13930,7 +13980,7 @@ function renderBestLifts():
       <section class="standings-panel best-lifts-panel">
         <div class="standings-panel-heading">
           <h2>Best Lifts</h2>
-          <span>Top 3 in each lift and weight group</span>
+          <span>${reportAllPlaces.bestLifts ? 'All places' : 'Top 3'} in each lift and weight group</span>
         </div>
 
         <div class="standings-table-scroll">
@@ -14350,6 +14400,8 @@ async function copyBestLiftsFormatted():
 
 function wireBestLifts():
   void {
+  wireReportPlacesToggle()
+
 
   document
     .querySelectorAll<HTMLButtonElement>(
@@ -14583,7 +14635,7 @@ function getSummaryWeightClassSections(
             )
             .slice(
               0,
-              5
+              reportAllPlaces.summary ? undefined : 5
             ),
       })
     )
@@ -14598,6 +14650,9 @@ function getSummaryWeightClassSections(
 function getSummaryTeamPointExpression(
   row: TeamStanding,
 ): string {
+  if (row.earnedPoints !== undefined) {
+    return `${row.earnedPoints} earned - ${row.deductionPoints ?? 0} deductions = ${row.totalPoints} final points`
+  }
 
   const points:
     number[] =
@@ -14744,7 +14799,7 @@ function renderSummaryBestLiftersSection(
   const rows =
     getBestLifterReportRows(
       meet,
-      division
+      division, reportAllPlaces.summary
     )
 
   const groups =
@@ -14839,7 +14894,7 @@ function renderSummaryBestLiftsSection(
   const rows =
     getBestLiftReportRows(
       meet,
-      division
+      division, reportAllPlaces.summary
     )
 
   const groups =
@@ -15051,7 +15106,7 @@ function renderSummary():
     <main class="summary-page">
 
       <div class="standings-screen-toolbar no-print">
-        <div>
+        <div class="report-toolbar-actions">
           <button
             id="printSummary"
             type="button"
@@ -15096,6 +15151,7 @@ function renderSummary():
               </button>
             </div>
           </div>
+          ${renderReportPlacesToggle('summary')}
         </div>
 
         <div class="standings-toolbar-note">
@@ -15195,7 +15251,7 @@ function getSummarySpreadsheetText(
 
   getBestLifterReportRows(
     meet,
-    division
+    division, reportAllPlaces.summary
   )
     .forEach(
       row => {
@@ -15219,7 +15275,7 @@ function getSummarySpreadsheetText(
 
   getBestLiftReportRows(
     meet,
-    division
+    division, reportAllPlaces.summary
   )
     .forEach(
       row => {
@@ -15428,7 +15484,7 @@ function getSummaryFormattedHtml(
   const bestLifterRows =
     getBestLifterReportRows(
       meet,
-      division
+      division, reportAllPlaces.summary
     )
 
   const bestLifterBoxes =
@@ -15492,7 +15548,7 @@ function getSummaryFormattedHtml(
   const bestLiftRows =
     getBestLiftReportRows(
       meet,
-      division
+      division, reportAllPlaces.summary
     )
 
   const liftGroups =
@@ -15830,7 +15886,7 @@ function getSummaryWordHtml(
   const bestLifterRows =
     getBestLifterReportRows(
       meet,
-      division
+      division, reportAllPlaces.summary
     )
 
   const bestLiftersHtml =
@@ -15895,7 +15951,7 @@ function getSummaryWordHtml(
   const bestLiftRows =
     getBestLiftReportRows(
       meet,
-      division
+      division, reportAllPlaces.summary
     )
 
   const liftGroups =
@@ -16214,6 +16270,8 @@ async function copySummaryFormatted():
 
 function wireSummary():
   void {
+  wireReportPlacesToggle()
+
 
   document
     .querySelectorAll<HTMLButtonElement>(
@@ -16817,7 +16875,7 @@ function renderDetail():
     <main class="detail-page">
 
       <div class="standings-screen-toolbar no-print">
-        <div>
+        <div class="report-toolbar-actions">
           <button
             id="printDetail"
             type="button"
@@ -19643,6 +19701,13 @@ function validateImportedMeet(
         'teamId',
         `Division/team assignment ${index + 1} team ID`
       )
+      validateTeamDeductions(assignment.deductions)
+      if (Array.isArray(assignment.deductions) && assignment.deductions.length > 0) {
+        const division = divisions.find(item => item.id === assignment.divisionId)
+        if (!division || !supportsTeamDeductions(division.ruleSet) || !teams.some(item => item.id === assignment.teamId)) {
+          throw new Error('Team deductions must belong to an existing team in an NMAA division.')
+        }
+      }
     }
   )
 
@@ -19761,156 +19826,18 @@ function getMeetFileSummary(
 }
 
 
-function renderMeetFileTools(
-  meet: LocalMeet | undefined,
-): string {
-
-  const isExpanded =
-    expandedToolPanel ===
-      'meet-file'
-
-  return `
-    <section class="tool-panel meet-file-tool-panel ${isExpanded ? 'is-expanded' : 'is-collapsed'}">
-      <button
-        type="button"
-        class="tool-panel-heading tool-panel-toggle"
-        data-tool-panel-toggle="meet-file"
-        aria-expanded="${isExpanded ? 'true' : 'false'}"
-      >
-        <div class="tool-panel-title-row">
-          <span class="tool-panel-chevron" aria-hidden="true">
-            ${isExpanded ? '▾' : '▸'}
-          </span>
-          <h1>Meet Backup / Transfer</h1>
-        </div>
-
-        <div class="tool-panel-heading-right">
-          <span class="tool-panel-action">
-            ${isExpanded ? 'Collapse' : 'Expand'}
-          </span>
-        </div>
-      </button>
-
-      <div class="meet-file-tool-content tool-panel-content ${isExpanded ? '' : 'hidden'}">
-        <div class="meet-file-intent-guide">
-          <p class="meet-file-intent-intro">
-            Use this tool to <strong>protect a meet during competition, restore an earlier version, or move a meet to another computer.</strong>
-          </p>
-
-          <div class="meet-file-intent-list">
-            <section class="meet-file-intent-item">
-              <h2>Create a backup during a meet</h2>
-              <ol>
-                <li>Click <strong>Save Backup Now</strong>.</li>
-                <li>PowerScore downloads a timestamped backup file.</li>
-                <li>Repeat this as often as you want during the meet to create additional recovery points.</li>
-              </ol>
-            </section>
-
-            <section class="meet-file-intent-item">
-              <h2>Restore a meet from a backup</h2>
-              <ol>
-                <li>Click <strong>Import Meet File</strong>.</li>
-                <li>Select the backup file you want to restore.</li>
-                <li>Confirm the import if PowerScore asks to replace the existing copy of the meet.</li>
-              </ol>
-            </section>
-
-            <section class="meet-file-intent-item">
-              <h2>Move a meet to another computer</h2>
-              <ol>
-                <li>On the current computer, click <strong>Export Meet</strong>.</li>
-                <li>Copy or send the exported file to the other computer.</li>
-                <li>Open PowerScore on the other computer.</li>
-                <li>Click <strong>Import Meet File</strong> and select the exported file.</li>
-              </ol>
-            </section>
-
-            <section class="meet-file-intent-item">
-              <h2>Save a meet for later use</h2>
-              <ol>
-                <li>Click <strong>Export Meet</strong>.</li>
-                <li>Store the exported file wherever you normally keep meet files.</li>
-                <li>Use <strong>Import Meet File</strong> whenever you need to reopen it on this or another computer.</li>
-              </ol>
-            </section>
-          </div>
-
-          <p class="meet-file-browser-note">
-            PowerScore also automatically saves your normal meets in the current browser every few seconds.
-            <strong>Downloaded backup and export files are separate from the browser</strong>, so they can be used if you need to recover a meet or transfer it to another computer.
-          </p>
-        </div>
-
-        ${
-          meet === undefined
-            ? `
-              <div class="meet-file-current-meet muted">
-                Select a meet to create a backup or export file.
-                You can import a meet file without selecting a meet first.
-              </div>
-            `
-            : `
-              <div class="meet-file-current-meet">
-                <strong>${escapeHtml(meet.state.meet.name)}</strong>
-                <span>
-                  ${escapeHtml(meet.state.meet.date || 'No date')}
-                  ${
-                    meet.state.meet.location.trim() === ''
-                      ? ''
-                      : ` · ${escapeHtml(meet.state.meet.location)}`
-                  }
-                </span>
-              </div>
-            `
-        }
-
-        <div class="meet-file-actions">
-          <button
-            id="backupSelectedMeet"
-            type="button"
-            class="primary-action"
-            ${meet === undefined ? 'disabled' : ''}
-          >
-            Save Backup Now
-          </button>
-
-          <button
-            id="exportSelectedMeet"
-            type="button"
-            class="compact-button"
-            ${meet === undefined ? 'disabled' : ''}
-          >
-            Export Meet
-          </button>
-
-          <button
-            id="importMeetFile"
-            type="button"
-            class="compact-button"
-          >
-            Import Meet File
-          </button>
-
-          <input
-            id="meetFileImportInput"
-            type="file"
-            accept=".json,.powerscore.json,application/json"
-            hidden
-          >
-        </div>
-      </div>
-    </section>
-  `
-}
-
-
 function importPowerScoreMeet(
   meetFile: PowerScoreMeetFile,
 ): void {
 
-  const importedMeet =
-    meetFile.meet
+  const importedMeet = {
+    ...meetFile.meet,
+    state: prepareImportedMeetState(
+      meetFile.meet.state,
+      localMeets.map(meet => meet.state),
+      createMeetId,
+    ),
+  }
 
   const existingIndex =
     localMeets.findIndex(
@@ -20052,50 +19979,7 @@ async function handleMeetFileImport(
 }
 
 
-function wireMeetFileTools(
-  meet: LocalMeet | undefined,
-): void {
-
-  document
-    .querySelector<HTMLButtonElement>(
-      '#backupSelectedMeet'
-    )
-    ?.addEventListener(
-      'click',
-      () => {
-        if (
-          meet === undefined
-        ) {
-          return
-        }
-
-        downloadMeetFile(
-          meet,
-          'backup'
-        )
-      }
-    )
-
-  document
-    .querySelector<HTMLButtonElement>(
-      '#exportSelectedMeet'
-    )
-    ?.addEventListener(
-      'click',
-      () => {
-        if (
-          meet === undefined
-        ) {
-          return
-        }
-
-        downloadMeetFile(
-          meet,
-          'export'
-        )
-      }
-    )
-
+function wireMeetFileImport(): void {
   const importInput =
     document.querySelector<HTMLInputElement>(
       '#meetFileImportInput'
@@ -20148,10 +20032,8 @@ function renderTools():
     return `
       <main class="tools-page">
         <div class="tools-screen-content">
-          ${renderMeetFileTools(undefined)}
-
           <div class="empty-state">
-            Select a meet to use the remaining Tools.
+            Select a meet to use Runner Sheets or Expeditor Cards.
           </div>
         </div>
       </main>
@@ -20178,8 +20060,6 @@ function renderTools():
     return `
       <main class="tools-page">
         <div class="tools-screen-content">
-          ${renderMeetFileTools(meet)}
-
           <div class="empty-state">
             Add a division before using Runner Sheets or Expeditor Cards.
           </div>
@@ -20212,8 +20092,6 @@ function renderTools():
 
       <div class="tools-screen-content">
 
-        ${renderMeetFileTools(meet)}
-
         <section class="tool-panel runner-sheet-tool-panel ${expandedToolPanel === 'runner-sheets' ? 'is-expanded' : 'is-collapsed'}">
           <button
             type="button"
@@ -20228,11 +20106,7 @@ function renderTools():
               <h1>Runner Sheets</h1>
             </div>
 
-            <div class="tool-panel-heading-right">
-              <span class="tool-panel-action">
-                ${expandedToolPanel === 'runner-sheets' ? 'Collapse' : 'Expand'}
-              </span>
-            </div>
+
           </button>
 
           <div class="tool-panel-content ${expandedToolPanel === 'runner-sheets' ? '' : 'hidden'}">
@@ -20318,11 +20192,7 @@ function renderTools():
               <h1>Expeditor Cards</h1>
             </div>
 
-            <div class="tool-panel-heading-right">
-              <span class="tool-panel-action">
-                ${expandedToolPanel === 'expeditor' ? 'Collapse' : 'Expand'}
-              </span>
-            </div>
+
           </button>
 
           <div class="tool-panel-content ${expandedToolPanel === 'expeditor' ? '' : 'hidden'}">
@@ -20916,10 +20786,6 @@ function wireTools():
   const meet =
     getSelectedMeet()
 
-  wireMeetFileTools(
-    meet
-  )
-
   if (
     meet === undefined
   ) {
@@ -21482,6 +21348,10 @@ function renderHelp():
               <li>
                 <strong>Open Competition and select the division.</strong>
                 Use the weight-class tabs to narrow the display when needed.
+                For All Attempts meets, click a round heading to highlight its column and order lifters
+                by lowest attempt weight first. Ties use the clerk submission time when available,
+                otherwise the app entry time. Older tied entries without timing keep their existing order.
+                Click the active round heading again to return to normal column sorting.
               </li>
 
               <li>
@@ -21814,7 +21684,10 @@ function renderMeetRows():
   string {
 
   const rows =
-    localMeets
+    [...localMeets]
+      .sort((a, b) => a.state.meet.name.trim().localeCompare(
+        b.state.meet.name.trim(), undefined, { sensitivity: 'base', numeric: true }
+      ))
       .map(
         item => {
 
@@ -21973,6 +21846,15 @@ function renderMeetRows():
                 <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                   <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="2" />
                   <path d="M12 12L21 21M17 17L20 14M19 19L22 16" fill="none" stroke="currentColor" stroke-width="2" />
+                </svg>
+              </button>
+
+              <button type="button" class="row-edit"
+                data-backup-meet="${escapeHtml(meet.id)}"
+                title="Backup / Export"
+                aria-label="Backup / Export meet ${escapeHtml(meet.name)}">
+                <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 3h13l4 4v14H3V3h1Z M7 3v6h10V3 M7 21v-8h10v8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
                 </svg>
               </button>
 
@@ -22439,6 +22321,7 @@ function renderTeamRows():
                   : ''
               }"
               data-team-row="${team.id}"
+              data-team-deductions-enabled="${supportsTeamDeductions(division.ruleSet)}"
               tabindex="0"
             >
 
@@ -22459,6 +22342,9 @@ function renderTeamRows():
                 </span>
               </button>
 
+              ${supportsTeamDeductions(division.ruleSet) ? `<button type="button" class="row-edit"
+                data-team-deductions="${team.id}" title="Team deductions: ${getTeamDeductionTotal(meet.divisionTeams, division.id, team.id)} points"
+                aria-label="Team deductions for ${escapeHtml(team.name)}">&minus;</button>` : ''}
               <button
                 type="button"
                 class="row-edit"
@@ -22596,6 +22482,22 @@ function renderRegistrationSidebar():
 
           <div>
             <button
+              id="importMeetFile"
+              type="button"
+              class="compact-button"
+              title="Import a meet backup or export"
+            >
+              Import
+            </button>
+
+            <input
+              id="meetFileImportInput"
+              type="file"
+              accept=".json,.powerscore.json,application/json"
+              hidden
+            >
+
+            <button
               id="addMeet"
               type="button"
               class="compact-button"
@@ -22656,6 +22558,13 @@ function renderRegistrationSidebar():
             </span>
           </div>
 
+          <button
+            id="exportRegionalDivision"
+            type="button"
+            class="compact-button secondary-button"
+            title="${!meet || selectedDivisionId === null ? 'Select a division to export.' : getResultsPublicationIssues(meet.state.lifters, selectedDivisionId, meet.state.meet.resultEntryMode).length ? 'Review results: complete missing entries and use 5-pound increments.' : 'Create a results file to email to the regional director.'}"
+            ${!meet || selectedDivisionId === null || getResultsPublicationIssues(meet.state.lifters, selectedDivisionId, meet.state.meet.resultEntryMode).length ? 'disabled' : ''}
+          >Export Division for Regional Director</button>
           <button
             id="addDivision"
             type="button"
@@ -27313,8 +27222,11 @@ function renderCompetitionSortHeader(
   competitionColumn = '',
 ): string {
 
+  const meet = getSelectedMeet()
+  const roundSorting = meet?.state.meet.resultEntryMode === 'all-attempts' && !!getActiveCompetitionRound(meet)
+
   const active =
-    competitionSortColumn ===
+    !roundSorting && competitionSortColumn ===
     column
 
   const wrappedLabel =
@@ -27342,6 +27254,7 @@ function renderCompetitionSortHeader(
             : ''
         }"
         data-competition-sort="${column}"
+        ${roundSorting ? 'disabled title="Click the active round heading again to use column sorting."' : ''}
       >
         <span>${wrappedLabel}</span>
         <span class="competition-sort-indicator">${
@@ -27563,6 +27476,46 @@ function formatCompetitionPlace(
 }
 
 
+function getActiveCompetitionRoundValue(meet: LocalMeet): string {
+  return selectedDivisionId === null ? '' : meet.activeRounds?.[selectedDivisionId] ?? ''
+}
+
+function getActiveCompetitionRound(meet: LocalMeet) {
+  return parseActiveRound(getActiveCompetitionRoundValue(meet))
+}
+
+function nextAttemptEntryTime(meet: LocalMeet): number {
+  let latest = Date.now() - 1
+  for (const lifter of meet.state.lifters) {
+    for (const lift of Object.values(lifter.allAttemptResults ?? {})) {
+      for (const attempt of Object.values(lift) as CompetitionAttempt[]) {
+        if (Number.isFinite(attempt.enteredAt)) latest = Math.max(latest, attempt.enteredAt!)
+      }
+    }
+  }
+  return latest + 1
+}
+
+let reorderingActiveRoundRows = false
+
+function reorderActiveRoundRows(meet: LocalMeet): void {
+  if (reorderingActiveRoundRows) return
+  if (!getActiveCompetitionRound(meet)) return
+  const body = document.querySelector('.competition-attempt-grid .competition-body')
+  if (!body) return
+  const focused = document.activeElement as HTMLElement | null
+  reorderingActiveRoundRows = true
+  try {
+    for (const lifter of getCompetitionLifters(meet)) {
+      const row = body.querySelector(`[data-competition-lifter-row="${lifter.id}"]`)
+      if (row) body.appendChild(row)
+    }
+    if (focused && body.contains(focused)) focused.focus({ preventScroll: true })
+  } finally {
+    reorderingActiveRoundRows = false
+  }
+}
+
 function getCompetitionLifters(
   meet: LocalMeet,
 ): Lifter[] {
@@ -27592,11 +27545,13 @@ function getCompetitionLifters(
     )
     .sort(
       (a, b) =>
-        compareCompetitionLifters(
+        (meet.state.meet.resultEntryMode === 'all-attempts' && getActiveCompetitionRound(meet)
+          ? compareActiveRound(a, b, getActiveCompetitionRound(meet)!)
+          : compareCompetitionLifters(
           meet,
           a,
           b
-        )
+        ))
     )
 }
 
@@ -27720,6 +27675,54 @@ function getFlaggedCompetitionWeightClasses(meet: LocalMeet): Set<string> {
 }
 
 
+function showCompetitionReport(): void {
+  const meet = getSelectedMeet()
+  const division = getSelectedDivision()
+  if (!meet || !division) return
+  const classes = selectedCompetitionWeightClass === null
+    ? getCompetitionWeightClasses(meet) : [selectedCompetitionWeightClass]
+  const sections = classes.map(weightClass => {
+    const lifters = meet.state.lifters.filter(lifter => lifter.divisionId === division.id && lifter.weightClass === weightClass)
+      .sort((a, b) => Number(a.status !== 'active') - Number(b.status !== 'active') ||
+        (getCompetitionPlace(meet, a) ?? Infinity) - (getCompetitionPlace(meet, b) ?? Infinity) ||
+        a.lifterNumber - b.lifterNumber)
+    if (!lifters.length) return ''
+    const rows = lifters.map(lifter => {
+      const squat = getCompetitionBestLiftValue(meet, lifter, 'squat')
+      const bench = getCompetitionBestLiftValue(meet, lifter, 'bench')
+      const deadlift = getCompetitionBestLiftValue(meet, lifter, 'deadlift')
+      const subtotal = squat === null && bench === null ? null : (squat ?? 0) + (bench ?? 0)
+      const place = lifter.status === 'active' ? getCompetitionPlace(meet, lifter) ?? '\u2014' : getLifterStatusCode(lifter)
+      return `<tr>${[place, lifter.lifterNumber, `${lifter.lastName}, ${lifter.firstName}`,
+        getStandingsTeamName(meet, lifter.teamId), lifter.bodyWeight?.toFixed(1) ?? '\u2014',
+        ...[squat, bench, subtotal, deadlift, getCompetitionRunningTotalForLifter(meet, lifter)].map(formatCompetitionDisplayWeight)
+      ].map(value => `<td>${escapeHtml(String(value))}</td>`).join('')}</tr>`
+    }).join('')
+    return `<section><h1>Current Standings</h1><h2>${escapeHtml(meet.state.meet.name)}</h2>
+      <h3>${escapeHtml(division.name)} &middot; Weight Class ${escapeHtml(weightClass)}</h3>
+      <table><thead><tr>${['Place', 'Lifter#', 'Lifter Name', 'Team Name', 'BWT', 'Best Squat', 'Best Bench', 'Subtotal', 'Deadlift', 'Total'].map(label => `<th>${label}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></section>`
+  }).join('')
+  document.querySelector('#competitionReportPrintFrame')?.remove()
+  const frame = document.createElement('iframe')
+  frame.id = 'competitionReportPrintFrame'
+  frame.title = 'Competition Report print document'
+  frame.setAttribute('aria-hidden', 'true')
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1100px;height:800px;border:0;'
+  frame.addEventListener('load', () => {
+    const report = frame.contentWindow
+    if (!report) { frame.remove(); return }
+    report.addEventListener('afterprint', () => frame.remove(), { once: true })
+    report.focus()
+    report.print()
+  }, { once: true })
+  frame.srcdoc = `<!doctype html><html><head><title>Competition Report</title><style>
+    body{font:14px Arial,sans-serif;color:#111;margin:24px}h1,h2,h3{text-align:center;margin:6px 0}h1{font-size:24px}h2{font-size:20px}h3{font-size:16px;margin-bottom:18px}
+    table{width:100%;border-collapse:collapse}th,td{border:1px solid #aaa;padding:8px 6px;text-align:center}th{background:#e9eef4}td:nth-child(3),td:nth-child(4){text-align:left}td:last-child{font-weight:bold}section{margin-bottom:32px}tr{break-inside:avoid}thead{display:table-header-group}
+    button{padding:8px 16px;margin-bottom:16px}@page{size:landscape;margin:0.4in}@media print{body{margin:0}button{display:none}section{break-after:page}section:last-child{break-after:auto}}
+    </style></head><body>${sections || '<p>No lifters in this weight class.</p>'}</body></html>`
+  document.body.append(frame)
+}
+
 function renderCompetitionWeightClassTabs(
   meet: LocalMeet,
 ): string {
@@ -27788,6 +27791,27 @@ function renderCompetitionWeightClassTabs(
 }
 
 
+function getLiveMeetButtonState(meet: LocalMeet, division: Division): { disabled: boolean; title: string } {
+  const sending = liveMeetUploads.has(`${meet.state.meet.id}:${division.id}`)
+  const needsReview = getResultsPublicationIssues(meet.state.lifters, division.id, meet.state.meet.resultEntryMode).length > 0
+  return {
+    disabled: sending || needsReview,
+    title: sending ? 'Sending to LiveMeets?' : needsReview
+      ? 'Review results: complete missing entries and use 5-pound increments.'
+      : `Send ${division.name} to LiveMeets`,
+  }
+}
+
+function updateLiveMeetButtons(meet: LocalMeet): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-send-division-to-livemeets]').forEach(button => {
+    const division = meet.state.divisions.find(item => item.id === Number(button.dataset.sendDivisionToLivemeets))
+    if (!division) return
+    const state = getLiveMeetButtonState(meet, division)
+    button.disabled = state.disabled
+    button.title = state.title
+  })
+}
+
 function renderCompetitionDivisionTabs(
   meet: LocalMeet,
 ): string {
@@ -27809,9 +27833,9 @@ function renderCompetitionDivisionTabs(
           ${getLiveMeetDestination(division.ruleSet) === undefined ? '' : `
             <button type="button" class="compact-button secondary-button competition-tab-livemeets"
               data-send-division-to-livemeets="${division.id}"
-              ${liveMeetUploads.has(`${meet.state.meet.id}:${division.id}`) ? 'disabled' : ''}
+              ${getLiveMeetButtonState(meet, division).disabled ? 'disabled' : ''}
               aria-label="Send ${escapeHtml(division.name)} to LiveMeets"
-              title="Send ${escapeHtml(division.name)} to LiveMeets">
+              title="${escapeHtml(getLiveMeetButtonState(meet, division).title)}">
               ${liveMeetUploads.has(`${meet.state.meet.id}:${division.id}`) ? 'Sending...' : 'Send To LiveMeets'}
             </button>`}
         </div>`).join('')}
@@ -28075,13 +28099,17 @@ function renderCompetitionAttemptHeader(
 
   return `
     <div
-      class="${
+      class="${getActiveCompetitionRoundValue(meet) === `${lift}-${attemptKey}` ? 'competition-active-round' : ''} ${
         missing
           ? 'competition-header-missing-result'
           : ''
       }"
       data-missing-result-column="${lift}-${attemptKey}"
     >
+      <button type="button" class="competition-sort-button competition-round-button"
+        data-active-round="${lift}-${attemptKey}"
+        aria-pressed="${getActiveCompetitionRoundValue(meet) === `${lift}-${attemptKey}`}"
+        title="${getActiveCompetitionRoundValue(meet) === `${lift}-${attemptKey}` ? 'Click to clear the active round and restore normal sorting.' : 'Set active round and sort by attempt weight, then submission order.'}">
       ${escapeHtml(
         getMissingHeaderLabel(
           label,
@@ -28091,6 +28119,7 @@ function renderCompetitionAttemptHeader(
         ' ',
         '<br>'
       )}
+      </button>
     </div>
   `
 }
@@ -28099,6 +28128,8 @@ function renderCompetitionAttemptHeader(
 function updateCompetitionMissingResultIndicators(
   meet: LocalMeet,
 ): void {
+  updateLiveMeetButtons(meet)
+
   const flaggedClasses = getFlaggedCompetitionWeightClasses(meet)
   document.querySelectorAll<HTMLElement>('[data-competition-weight-class]').forEach(tab => {
     const weightClass = tab.dataset.competitionWeightClass!
@@ -28393,6 +28424,13 @@ function renderBestLiftCompetitionRows(
             )
           }
 
+          <div
+            class="competition-total"
+            data-best-subtotal="${lifter.id}"
+          >
+            ${formatCompetitionDisplayWeight(subtotal)}
+          </div>
+
           ${
             renderBestLiftInput(
               meet,
@@ -28401,13 +28439,6 @@ function renderBestLiftCompetitionRows(
               results.deadlift
             )
           }
-
-          <div
-            class="competition-total"
-            data-best-subtotal="${lifter.id}"
-          >
-            ${formatCompetitionDisplayWeight(subtotal)}
-          </div>
 
           <div
             class="competition-total"
@@ -28605,7 +28636,7 @@ function renderAttemptCell(
 
   return `
     <div
-      class="competition-attempt-cell attempt-${attempt.status} ${
+      class="competition-attempt-cell attempt-${attempt.status} ${getActiveCompetitionRoundValue(meet) === `${lift}-${attemptKey}` ? 'competition-active-round' : ''} ${
         missing
           ? 'competition-missing-result-cell'
           : ''
@@ -28748,20 +28779,16 @@ function renderAllAttemptCompetitionRows(
           ${renderAttemptCell(meet, lifter, 'squat', 'attempt2', attempts.squat.attempt2)}
           ${renderAttemptCell(meet, lifter, 'squat', 'attempt3', attempts.squat.attempt3)}
 
-          ${renderAttemptCell(meet, lifter, 'bench', 'attempt1', attempts.bench.attempt1)}
-          ${renderAttemptCell(meet, lifter, 'bench', 'attempt2', attempts.bench.attempt2)}
-          ${renderAttemptCell(meet, lifter, 'bench', 'attempt3', attempts.bench.attempt3)}
-
-          ${renderAttemptCell(meet, lifter, 'deadlift', 'attempt1', attempts.deadlift.attempt1)}
-          ${renderAttemptCell(meet, lifter, 'deadlift', 'attempt2', attempts.deadlift.attempt2)}
-          ${renderAttemptCell(meet, lifter, 'deadlift', 'attempt3', attempts.deadlift.attempt3)}
-
           <div
             class="competition-best-summary"
             data-attempt-best="${lifter.id}-squat"
           >
             ${formatCompetitionDisplayWeight(best.squat)}
           </div>
+
+          ${renderAttemptCell(meet, lifter, 'bench', 'attempt1', attempts.bench.attempt1)}
+          ${renderAttemptCell(meet, lifter, 'bench', 'attempt2', attempts.bench.attempt2)}
+          ${renderAttemptCell(meet, lifter, 'bench', 'attempt3', attempts.bench.attempt3)}
 
           <div
             class="competition-best-summary"
@@ -28771,17 +28798,21 @@ function renderAllAttemptCompetitionRows(
           </div>
 
           <div
-            class="competition-best-summary"
-            data-attempt-best="${lifter.id}-deadlift"
-          >
-            ${formatCompetitionDisplayWeight(best.deadlift)}
-          </div>
-
-          <div
             class="competition-total"
             data-attempt-subtotal="${lifter.id}"
           >
             ${formatCompetitionDisplayWeight(subtotal)}
+          </div>
+
+          ${renderAttemptCell(meet, lifter, 'deadlift', 'attempt1', attempts.deadlift.attempt1)}
+          ${renderAttemptCell(meet, lifter, 'deadlift', 'attempt2', attempts.deadlift.attempt2)}
+          ${renderAttemptCell(meet, lifter, 'deadlift', 'attempt3', attempts.deadlift.attempt3)}
+
+          <div
+            class="competition-best-summary"
+            data-attempt-best="${lifter.id}-deadlift"
+          >
+            ${formatCompetitionDisplayWeight(best.deadlift)}
           </div>
 
           <div
@@ -30077,7 +30108,7 @@ function renderProcessedPlatformResultRows(
     return `
       <tr>
         <td
-          colspan="4"
+          colspan="5"
           class="platform-results-empty"
         >
           No processed files for this MeetID.
@@ -30123,6 +30154,9 @@ function renderProcessedPlatformResultRows(
             <td class="platform-results-filename">
               ${escapeHtml(file.name)}
             </td>
+            <td><button type="button" class="compact-button secondary-button"
+              data-preview-platform-file="${escapeHtml(file.name)}" data-preview-processed
+              aria-label="Preview ${escapeHtml(file.name)}">Preview</button></td>
           </tr>
         `
       }
@@ -30170,7 +30204,7 @@ function renderPlatformResultsDialog(
         ? `
           <tr>
             <td
-              colspan="6"
+              colspan="7"
               class="platform-results-empty"
             >
               No pending PlatformManager result files were found for this MeetID.
@@ -30236,6 +30270,9 @@ function renderPlatformResultsDialog(
                         : 'Different entry mode'
                     }
                   </td>
+                  <td><button type="button" class="compact-button secondary-button"
+                    data-preview-platform-file="${escapeHtml(file.name)}"
+                    aria-label="Preview ${escapeHtml(file.name)}">Preview</button></td>
                 </tr>
               `
             }
@@ -30291,6 +30328,7 @@ function renderPlatformResultsDialog(
                   <th>Set</th>
                   <th>Filename</th>
                   <th>Status</th>
+                  <th>Preview</th>
                 </tr>
               </thead>
               <tbody>
@@ -30316,6 +30354,7 @@ function renderPlatformResultsDialog(
                   <th>Lift</th>
                   <th>Set</th>
                   <th>Filename</th>
+                  <th>Preview</th>
                 </tr>
               </thead>
               <tbody>
@@ -30440,6 +30479,18 @@ function renderPlatformResultsDialog(
       closePlatformResultsDialog()
     }
   )
+
+  dialog.querySelectorAll<HTMLButtonElement>('[data-preview-platform-file]').forEach(button => {
+    button.addEventListener('click', () => {
+      const filename = button.dataset.previewPlatformFile!
+      const originalName = button.hasAttribute('data-preview-processed')
+        ? getOriginalProcessedPlatformFilename(filename) : filename
+      showPlatformResultsPreview(filename, async () => {
+        const csv = await getPlatformResultCsvForMeet(meet, filename)
+        return parsePlatformManagerSubmission(originalName, csv, getNormalizedPlatformMeetId(meet))
+      }, new Map(meet.state.lifters.map(lifter => [lifter.lifterNumber, `${lifter.lastName}, ${lifter.firstName}`])))
+    })
+  })
 
   dialog.showModal()
 }
@@ -32225,6 +32276,7 @@ function renderCompetition():
             : `
               <div class="competition-weight-toolbar">
                 ${renderCompetitionWeightClassTabs(meet)}
+                <div class="competition-report-action"><button id="competitionReport" type="button" class="compact-button secondary-button">Competition Report</button></div>
                 <div class="competition-weight-actions">
             <button
               id="showCompetitionProgress"
@@ -32266,8 +32318,8 @@ function renderCompetition():
                       data-send-division-to-livemeets="${liveDivision.id}"
                       type="button"
                       class="compact-button secondary-button competition-livemeets-button"
-                      ${liveMeetUploads.has(`${meet.state.meet.id}:${liveDivision.id}`) ? 'disabled' : ''}
-                      title="Send ${escapeHtml(liveDivision.name)} to LiveMeets"
+                      ${getLiveMeetButtonState(meet, liveDivision).disabled ? 'disabled' : ''}
+                      title="${escapeHtml(getLiveMeetButtonState(meet, liveDivision).title)}"
                     >
                       Send ${escapeHtml(liveDivision.name)} to LiveMeets
                     </button>
@@ -32303,16 +32355,16 @@ function renderCompetition():
                     ${renderCompetitionAttemptHeader(meet, '1st Squat', 'squat', 'attempt1')}
                     ${renderCompetitionAttemptHeader(meet, '2nd Squat', 'squat', 'attempt2')}
                     ${renderCompetitionAttemptHeader(meet, '3rd Squat', 'squat', 'attempt3')}
+                    ${renderCompetitionSortHeader('Best Squat', 'bestSquat')}
                     ${renderCompetitionAttemptHeader(meet, '1st Bench', 'bench', 'attempt1')}
                     ${renderCompetitionAttemptHeader(meet, '2nd Bench', 'bench', 'attempt2')}
                     ${renderCompetitionAttemptHeader(meet, '3rd Bench', 'bench', 'attempt3')}
+                    ${renderCompetitionSortHeader('Best Bench', 'bestBench')}
+                    ${renderCompetitionSortHeader('SubTotal', 'subtotal')}
                     ${renderCompetitionAttemptHeader(meet, '1st Deadlift', 'deadlift', 'attempt1')}
                     ${renderCompetitionAttemptHeader(meet, '2nd Deadlift', 'deadlift', 'attempt2')}
                     ${renderCompetitionAttemptHeader(meet, '3rd Deadlift', 'deadlift', 'attempt3')}
-                    ${renderCompetitionSortHeader('Best Squat', 'bestSquat')}
-                    ${renderCompetitionSortHeader('Best Bench', 'bestBench')}
                     ${renderCompetitionSortHeader('Best Deadlift', 'bestDeadlift')}
-                    ${renderCompetitionSortHeader('SubTotal', 'subtotal')}
                     ${renderCompetitionSortHeader('Total', 'total')}
                     <div>Readiness</div>
                   </div>
@@ -32344,8 +32396,8 @@ function renderCompetition():
                     ${renderCompetitionSortHeader('Place', 'place')}
                     ${renderCompetitionSortHeader(getMissingHeaderLabel('Best Squat', doesBestLiftColumnHaveMissingResults(meet, 'squat')), 'bestSquat', doesBestLiftColumnHaveMissingResults(meet, 'squat') ? 'competition-header-missing-result' : '', 'best-squat')}
                     ${renderCompetitionSortHeader(getMissingHeaderLabel('Best Bench', doesBestLiftColumnHaveMissingResults(meet, 'bench')), 'bestBench', doesBestLiftColumnHaveMissingResults(meet, 'bench') ? 'competition-header-missing-result' : '', 'best-bench')}
-                    ${renderCompetitionSortHeader(getMissingHeaderLabel('Best Deadlift', doesBestLiftColumnHaveMissingResults(meet, 'deadlift')), 'bestDeadlift', doesBestLiftColumnHaveMissingResults(meet, 'deadlift') ? 'competition-header-missing-result' : '', 'best-deadlift')}
                     ${renderCompetitionSortHeader('SubTotal', 'subtotal')}
+                    ${renderCompetitionSortHeader(getMissingHeaderLabel('Best Deadlift', doesBestLiftColumnHaveMissingResults(meet, 'deadlift')), 'bestDeadlift', doesBestLiftColumnHaveMissingResults(meet, 'deadlift') ? 'competition-header-missing-result' : '', 'best-deadlift')}
                     ${renderCompetitionSortHeader('Total', 'total')}
                     <div>Readiness</div>
                   </div>
@@ -33664,6 +33716,21 @@ function wireCompetition():
     return
   }
 
+  document.querySelector('#competitionReport')?.addEventListener('click', showCompetitionReport)
+
+  document.querySelectorAll<HTMLButtonElement>('[data-active-round]').forEach(button => {
+    button.addEventListener('click', () => {
+      if (selectedDivisionId === null) return
+      const value = button.dataset.activeRound!
+      if (!parseActiveRound(value)) return
+      meet.activeRounds ??= {}
+      meet.activeRounds[selectedDivisionId] = getActiveCompetitionRoundValue(meet) === value ? '' : value
+      persistUserMeets()
+      renderApp()
+      document.querySelector<HTMLButtonElement>(`[data-active-round="${value}"]`)?.focus({ preventScroll: true })
+    })
+  })
+
   startPlatformResultsAvailabilityPolling()
 
   document.querySelectorAll<HTMLButtonElement>('[data-send-division-to-livemeets]').forEach(button => {
@@ -33672,6 +33739,16 @@ function wireCompetition():
       const division = meet.state.divisions.find(item => item.id === divisionId)
       const key = `${meet.state.meet.id}:${divisionId}`
       if (!division || liveMeetUploads.has(key)) return
+      const issues = getResultsPublicationIssues(meet.state.lifters, divisionId, meet.state.meet.resultEntryMode)
+      if (issues.length > 0) {
+        missingResultsReviewDivisions.add(getMissingResultsReviewKey(meet, divisionId))
+        const details = issues.slice(0, 10).map(({ lifter, lift, attempt }) =>
+          `#${lifter.lifterNumber} ${lifter.lastName}, ${lifter.firstName}: ${lift}${attempt ? ` ${attempt.replace('attempt', 'attempt ')}` : ''}`
+        ).join('\n')
+        window.alert(`Nothing was sent. ${division.name} has ${issues.length} result issue(s).\nComplete all results and use weights in 5-pound increments. All Attempts results also need a Good or Bad decision.\n\n${details}${issues.length > 10 ? '\nAdditional issues are highlighted in Review Missing Results.' : ''}`)
+        renderApp()
+        return
+      }
       try {
         const file = buildLiveMeetFile(meet, divisionId)
         liveMeetUploads.add(key)
@@ -33686,7 +33763,9 @@ function wireCompetition():
         if (getSelectedMeet()?.state.meet.id === meet.state.meet.id) {
           document.querySelectorAll<HTMLButtonElement>('[data-send-division-to-livemeets]').forEach(current => {
             if (Number(current.dataset.sendDivisionToLivemeets) === divisionId) {
-              current.disabled = false
+              const state = getLiveMeetButtonState(meet, division)
+              current.disabled = state.disabled
+              current.title = state.title
               current.textContent = LIVE_MEETS_IN_DIVISION_TABS ? 'Send To LiveMeets' : `Send ${division.name} to LiveMeets`
             }
           })
@@ -34028,6 +34107,19 @@ function wireCompetition():
     )
     .forEach(
       input => {
+        let entryTime: number | undefined
+        let entryChanged = false
+        const commitEntry = () => {
+          if (reorderingActiveRoundRows || !entryChanged) return
+          entryChanged = false
+          entryTime = undefined
+          persistUserMeets()
+          window.setTimeout(() => reorderActiveRoundRows(meet), 0)
+        }
+        input.addEventListener('focus', () => {
+          if (!reorderingActiveRoundRows) entryTime = undefined
+        })
+        input.addEventListener('blur', commitEntry)
 
         input.addEventListener(
           'focus',
@@ -34090,10 +34182,12 @@ function wireCompetition():
                 lifter
               )[lift][attemptKey]
 
-            attempt.weight =
-              readCompetitionWeight(
-                input.value
-              )
+            const weight = readCompetitionWeight(input.value)
+            if (attempt.weight !== weight) {
+              entryTime ??= nextAttemptEntryTime(meet)
+              recordAttemptEntry(attempt, weight, entryTime)
+              entryChanged = true
+            }
 
             attempt.source =
               'manual'
@@ -34207,6 +34301,7 @@ function wireCompetition():
               'Enter'
             ) {
               event.preventDefault()
+              commitEntry()
               focusCompetitionFieldOnNextLifter(
                 input
               )
@@ -36629,6 +36724,7 @@ function wireRegistrationSidebarResizers(): void {
 function wireRegistrationSetup(): void {
 
   wireRegistrationSidebarResizers()
+  wireMeetFileImport()
 
   document
     .querySelector<HTMLButtonElement>(
@@ -36659,6 +36755,47 @@ function wireRegistrationSetup(): void {
   })
 
   wirePlatformMeetIdControls()
+
+  document.querySelectorAll<HTMLButtonElement>('[data-team-deductions]').forEach(button => {
+    button.addEventListener('click', event => {
+      event.stopPropagation()
+      const meet = getSelectedMeet()
+      const division = getSelectedDivision()
+      const teamId = Number(button.dataset.teamDeductions)
+      const team = meet?.state.teams.find(item => item.id === teamId)
+      if (!meet || !division || !team || !supportsTeamDeductions(division.ruleSet)) return
+      const link = meet.divisionTeams.find(item => item.divisionId === division.id && item.teamId === teamId)
+      if (!link) return
+      showTeamDeductionsDialog(team.name, division.name, link.deductions ?? [], items => {
+        link.deductions = items
+        persistUserMeets()
+        renderApp()
+      })
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-backup-meet]').forEach(button => {
+    button.addEventListener('click', event => {
+      event.stopPropagation()
+      const meet = localMeets.find(item => item.state.meet.id === button.dataset.backupMeet)
+      if (meet) downloadMeetFile(meet, 'backup')
+    })
+  })
+
+  document.querySelector<HTMLButtonElement>('#exportRegionalDivision')?.addEventListener('click', () => {
+    const meet = getSelectedMeet()
+    const division = meet?.state.divisions.find(item => item.id === selectedDivisionId)
+    if (!meet || !division) return
+    try {
+      const contents = buildRegionalDirectorFile(meet, division.id)
+      const fileName = `${meet.state.meet.name}-${division.name}`.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') + '.psm'
+      const website = division.ruleSet === 'THSPA' ? 'thspa.us' : division.ruleSet === 'THSWPA' ? 'thswpa.com' : 'nmaapowerlifting.com'
+      downloadTextFile(fileName, contents, 'text/plain;charset=utf-8')
+      window.alert(`Results file prepared: ${fileName}\n\nYou will need to attach this downloaded file to an email and send it to your regional director for import into ${website}. This file contains only ${division.name}.`)
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to create the results file.')
+    }
+  })
 
   document
     .querySelector<HTMLButtonElement>(

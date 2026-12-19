@@ -16,6 +16,7 @@ import {
 import type {
   CompetitionProgressLifter,
 } from './competitionProgress'
+import { getResultsPublicationIssues } from './resultsPublication'
 
 type TestCompetitionProgressLifter =
   CompetitionProgressLifter & {
@@ -86,6 +87,31 @@ function makeLifter(
 }
 
 describe('competition missing-result review', () => {
+  test('publication checks every active lifter in the target division with full review', () => {
+    const complete = makeLifter({ bestLiftResults: { squat: 300, bench: 200, deadlift: 400 } })
+    const missing = makeLifter({ weightClass: '198' })
+    const invalid = makeLifter({ bestLiftResults: { squat: 301, bench: 200, deadlift: 400 } })
+    const otherDivision = makeLifter({ divisionId: 2 })
+    const inactive = ['bombed', 'scratched', 'disqualified'].map(status => makeLifter({ status: status as CompetitionProgressLifter['status'] }))
+    expect(getResultsPublicationIssues([complete, otherDivision, ...inactive], 1, 'best-lift-only')).toEqual([])
+    expect(getResultsPublicationIssues([complete, missing, invalid], 1, 'best-lift-only')).toHaveLength(4)
+  })
+
+  test('publication requires all nine attempt weights and decisions, and permits failed lifts', () => {
+    const lifter = makeLifter()
+    expect(getResultsPublicationIssues([lifter], 1, 'all-attempts')).toHaveLength(9)
+    for (const lift of ['squat', 'bench', 'deadlift'] as const) {
+      for (const attempt of ['attempt1', 'attempt2', 'attempt3'] as const) {
+        lifter.allAttemptResults![lift][attempt] = { weight: 200, status: 'bad' }
+      }
+    }
+    expect(getResultsPublicationIssues([lifter], 1, 'all-attempts')).toEqual([])
+    lifter.allAttemptResults!.bench.attempt2.weight = 201
+    expect(getResultsPublicationIssues([lifter], 1, 'all-attempts')).toHaveLength(1)
+    lifter.allAttemptResults!.bench.attempt2 = { weight: 200, status: 'unspecified' }
+    expect(getResultsPublicationIssues([lifter], 1, 'all-attempts')).toHaveLength(1)
+  })
+
   test.each(['bombed', 'scratched', 'disqualified'] as const)(
     '%s suspends all result flags until the lifter is active again', status => {
       for (const review of [false, true]) {

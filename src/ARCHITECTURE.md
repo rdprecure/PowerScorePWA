@@ -402,7 +402,6 @@ The Tools page is an expandable/collapsible utility area.
 Current tools:
 
 ```text
-Meet Backup / Transfer
 Runner Sheets
 Expeditor Cards
 ```

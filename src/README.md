@@ -155,6 +155,19 @@ Texas individual placing is based on highest total, with lighter body weight use
 
 NMAA uses the same 7-5-3-2-1 team scoring scale, with additional team-roster/scoring restrictions implemented in the rule layer.
 
+### NMAA team deductions
+
+In Registration, each NMAA team row has a minus button for Team Deductions.
+Enter one or more positive point amounts with reasons. Save applies the list;
+Cancel discards edits, and Remove deletes a deduction when the list is saved.
+Deductions belong only to that team in the selected division.
+
+Team Standings and Summary Team Finishes show earned points, deductions, and
+final points in screen, print, and copy output. Final scores can be negative;
+placing uses adjusted scores and the existing NMAA place-count tie-breakers.
+Individual results do not change. Complete meet backup/export files retain
+all deduction entries; NMAA regional results files include adjusted team totals.
+
 ### Best Lifter
 
 Best Lifter is an awards calculation only and does not contribute to team scoring.
@@ -237,6 +250,8 @@ PowerScore supports downloaded meet files for:
 - long-term storage;
 - transferring a meet to another computer.
 
+Use the Backup / Export icon on a Registration meet row to save a complete meet file, and Import in the Meets header to restore or transfer one.
+
 The current file envelope is versioned and identifies itself as a PowerScore meet file.
 
 Conceptually:
@@ -277,7 +292,6 @@ The Tools page uses collapsed tool panels so additional utilities can be added w
 
 Current tools include:
 
-- Meet Backup / Transfer
 - Runner Sheets
 - Expeditor Cards
 
